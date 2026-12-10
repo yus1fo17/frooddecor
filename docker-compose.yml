@@ -1,0 +1,13 @@
+# Serverdə: ADMIN_PASSWORD=... docker compose up -d --build
+services:
+  frooddecor:
+    build: .
+    container_name: frooddecor
+    restart: unless-stopped
+    ports:
+      - "8090:3000"
+    environment:
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/public/uploads
