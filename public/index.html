@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fruit Decor — Meyvəli səbətlər, qutular, buketlər</title>
+  <meta name="description" content="Təzə meyvələrdən hazırlanmış buketlər. Öz buketinizi yaradın — qiymət qrama görə avtomatik hesablanır.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#" class="logo"><span class="logo-mark">🍓</span><span data-bind="shopName">Fruit Decor</span></a>
+      <nav class="nav">
+        <a href="#mehsullar">Səbət və buketlər</a>
+        <a href="#konstruktor">Öz buketini yarat</a>
+        <a href="#elaqe">Əlaqə</a>
+      </nav>
+      <button class="cart-btn" id="openCart" aria-label="Səbət">
+        🧺 <span class="cart-label">Səbət</span> <span class="badge" id="cartCount">0</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container hero-inner">
+      <div class="hero-text">
+        <span class="eyebrow">Təzə · Təbii · Əl işi</span>
+        <h1>Meyvəli səbətlər, qutular və <em>buketlər</em></h1>
+        <p data-bind="slogan">Təbii meyvələrdən hazırlanmış dadlı buketlər</p>
+        <div class="hero-actions">
+          <a href="#konstruktor" class="btn btn-primary btn-lg">🍓 Öz buketini yarat</a>
+          <a href="#mehsullar" class="btn btn-ghost btn-lg">Hazır buketlər</a>
+        </div>
+        <ul class="hero-points">
+          <li>⚖️ Qiymət qrama görə avtomatik</li>
+          <li>🚚 Bakı üzrə çatdırılma</li>
+          <li>🎁 Hədiyyə qablaşdırması</li>
+        </ul>
+      </div>
+      <div class="hero-art" id="heroArt">
+        <div class="hero-label" aria-hidden="true"></div>
+        <div class="hero-bouquet">
+          <span style="--x:50%;--y:18%;--s:4.2rem">🍓</span>
+          <span style="--x:26%;--y:34%;--s:3.6rem">🍇</span>
+          <span style="--x:74%;--y:32%;--s:3.8rem">🍍</span>
+          <span style="--x:38%;--y:55%;--s:3.4rem">🥝</span>
+          <span style="--x:64%;--y:56%;--s:3.6rem">🍊</span>
+          <span style="--x:50%;--y:38%;--s:3rem">🫐</span>
+          <span style="--x:18%;--y:58%;--s:3rem">🍒</span>
+          <span style="--x:82%;--y:58%;--s:3rem">🥭</span>
+        </div>
+        <div class="hero-wrap"></div>
+        <div class="hero-hint" aria-hidden="true">↻ Fırladın</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="mehsullar" class="section">
+    <div class="container">
+      <div class="section-head">
+        <h2>Hazır səbət və buketlər</h2>
+        <p>Instagram-da ən çox bəyənilən kompozisiyalarımız — 3D-də fırladıb baxın</p>
+      </div>
+      <div class="products" id="products"></div>
+    </div>
+  </section>
+
+  <section id="konstruktor" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <h2>Öz buketini yarat</h2>
+        <p>Meyvəyə toxunun, <b>+ / −</b> ilə qramı seçin — qiymət dərhal hesablanır.</p>
+      </div>
+
+      <div class="steps">
+        <div class="step"><b>1</b> Qabı seç</div>
+        <div class="step"><b>2</b> Meyvələri seç</div>
+        <div class="step"><b>3</b> Qramı tənzimlə</div>
+        <div class="step"><b>4</b> Səbətə at</div>
+      </div>
+
+      <h3 class="builder-h"><span>1</span> Buket nədə olsun?</h3>
+      <div class="pkg-picker" id="packages" role="radiogroup" aria-label="Qab seçimi"></div>
+
+      <h3 class="builder-h"><span>2</span> Meyvələri seçin</h3>
+
+      <div class="builder">
+        <div class="builder-fruits" id="fruitGrid"></div>
+
+        <aside class="builder-summary" id="summary">
+          <div class="bouquet-preview" id="preview">
+            <div class="stage3d" id="stage3d"></div>
+            <div class="preview-2d" id="preview2d"></div>
+            <div class="preview-empty" id="stageEmpty">Meyvə seçin — buketiniz burada 3D yığılacaq</div>
+            <button type="button" class="expand-btn" id="expand3d" aria-label="Böyüt">⤢</button>
+            <div class="stage-hint">↻ Fırlatmaq üçün sürüşdürün</div>
+          </div>
+          <div class="weight-bar">
+            <div class="weight-info"><span>Ümumi çəki</span><b id="totalWeight">0 q</b></div>
+            <div class="bar"><div class="bar-fill" id="weightFill"></div></div>
+            <small id="minHint"></small>
+          </div>
+
+          <div class="arrange" id="arrange" hidden>
+            <div class="arr-head"><b>✨ Ağıllı düzülüş</b><button type="button" class="btn btn-ghost btn-sm" id="playAsm">▶ Yığılışa bax</button></div>
+            <div class="arr-patterns" id="arrPatterns" role="radiogroup" aria-label="Naxış"></div>
+            <div class="arr-row">
+              <label>Vurğu meyvəsi <select id="arrAccent"></select></label>
+              <label id="arrTextWrap" hidden>Hərf <input id="arrText" maxlength="1" value="A" autocomplete="off"></label>
+            </div>
+            <div class="arr-decor" id="arrDecor">
+              <label><input type="checkbox" value="lettuce"> 🥬 Kahı</label>
+              <label><input type="checkbox" value="gypsophila"> 🤍 Gipsofila</label>
+              <label><input type="checkbox" value="redberries"> 🔴 Giləmeyvə</label>
+            </div>
+            <ul class="arr-tips" id="arrTips"></ul>
+          </div>
+
+          <div class="lines" id="lines"></div>
+
+
+          <div class="totals">
+            <div><span>Meyvələr</span><span id="tFruits">0</span></div>
+            <div><span id="tPackageName">Qab</span><span id="tPackage">0</span></div>
+            <div><span>Yığma xidməti</span><span id="tService">0</span></div>
+            <div class="grand"><span>Cəmi</span><span id="tTotal">0</span></div>
+          </div>
+          <div class="summary-actions">
+            <button class="btn btn-ghost" id="resetBuilder">Təmizlə</button>
+            <button class="btn btn-primary" id="addCustom" disabled>Səbətə əlavə et</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section id="elaqe" class="section">
+    <div class="container contact">
+      <div>
+        <h2>Əlaqə</h2>
+        <p class="muted">Sualınız var? Bizə yazın və ya zəng edin.</p>
+        <ul class="contact-list">
+          <li>📞 <a id="cPhone" href="#"></a></li>
+          <li>💬 <a id="cWhatsapp" target="_blank" rel="noopener" href="#">WhatsApp</a></li>
+          <li>📸 <a id="cInstagram" target="_blank" rel="noopener" href="#"></a></li>
+          <li>📍 <span data-bind="address"></span></li>
+          <li>🕘 <span data-bind="workHours"></span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container">© <span id="year"></span> <span data-bind="shopName"></span>. Bütün hüquqlar qorunur.</div>
+  </footer>
+
+  <!-- Mobil üçün aşağı panel (konstruktor) -->
+  <div class="mobile-bar" id="mobileBar">
+    <div><small>Buketiniz</small><b id="mbTotal">0</b></div>
+    <button class="mb-3d" id="mb3d" type="button">👁 3D</button>
+    <button class="btn btn-primary" id="mbAdd" disabled>Səbətə əlavə et</button>
+  </div>
+
+  <!-- Səbət -->
+  <div class="overlay" id="overlay"></div>
+  <aside class="drawer" id="cartDrawer" aria-label="Səbət">
+    <div class="drawer-head">
+      <h3>Səbətiniz</h3>
+      <button class="icon-btn" data-close aria-label="Bağla">✕</button>
+    </div>
+    <div class="drawer-body" id="cartItems"></div>
+    <div class="drawer-foot">
+      <div class="totals">
+        <div><span>Məhsullar</span><span id="cSubtotal">0</span></div>
+        <div><span>Çatdırılma</span><span id="cDelivery">0</span></div>
+        <div class="grand"><span>Yekun</span><span id="cTotal">0</span></div>
+      </div>
+      <button class="btn btn-primary btn-block" id="checkoutBtn">Sifarişi rəsmiləşdir</button>
+    </div>
+  </aside>
+
+  <!-- Sifariş forması -->
+  <div class="modal" id="checkoutModal" role="dialog" aria-modal="true">
+    <form class="modal-card" id="checkoutForm">
+      <div class="drawer-head">
+        <h3>Sifariş məlumatları</h3>
+        <button type="button" class="icon-btn" data-close aria-label="Bağla">✕</button>
+      </div>
+      <label>Adınız *<input name="name" required maxlength="100" placeholder="Ad, soyad"></label>
+      <label>Telefon *<input name="phone" required maxlength="40" type="tel" placeholder="+994 50 123 45 67"></label>
+      <label>Ünvan<input name="address" maxlength="300" placeholder="Çatdırılma ünvanı"></label>
+      <label>Çatdırılma tarixi və saatı<input name="date" type="datetime-local"></label>
+      <label>Qeyd<textarea name="note" rows="3" maxlength="1000" placeholder="Məs: açıqcada yazılacaq mətn"></textarea></label>
+      <div class="form-total">Yekun: <b id="fTotal">0</b></div>
+      <p class="form-error" id="formError"></p>
+      <button class="btn btn-primary btn-block" type="submit" id="submitOrder">Sifariş ver</button>
+    </form>
+  </div>
+
+  <!-- Uğurlu sifariş -->
+  <div class="modal" id="successModal" role="dialog" aria-modal="true">
+    <div class="modal-card center">
+      <div class="success-icon">🎉</div>
+      <h3>Sifarişiniz qəbul edildi!</h3>
+      <p>Sifariş nömrəsi: <b id="sNumber"></b></p>
+      <p class="muted">Tezliklə sizinlə əlaqə saxlayacağıq.</p>
+      <a class="btn btn-whatsapp btn-block" id="sWhatsapp" target="_blank" rel="noopener">💬 WhatsApp-da təsdiqlə</a>
+      <button class="btn btn-ghost btn-block" data-close>Bağla</button>
+    </div>
+  </div>
+
+  <!-- Hazır buketin 3D baxışı -->
+  <div class="modal" id="productModal" role="dialog" aria-modal="true" aria-labelledby="pmName">
+    <div class="modal-card pm-card">
+      <button type="button" class="icon-btn pm-close" data-close aria-label="Bağla">✕</button>
+      <div class="pm-stage" id="pmStage"><div class="stage-hint">↻ Fırladın · yaxınlaşdırın</div><button type="button" class="asm-btn" id="pmAsm">▶ Necə yığılır?</button></div>
+      <div class="pm-info">
+        <span class="eyebrow">Hazır buket · 3D</span>
+        <h3 id="pmName"></h3>
+        <p id="pmDesc" class="muted"></p>
+        <ul class="pm-comp" id="pmComp"></ul>
+        <div class="pm-photo" id="pmPhoto"></div>
+        <div class="pm-foot">
+          <span class="price" id="pmPrice"></span>
+          <button class="btn btn-primary" id="pmAdd" type="button">Səbətə əlavə et</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+  <script src="js/recipes.js"></script>
+  <script src="js/app.js"></script>
+  <script type="module" src="js/bouquet3d.js"></script>
+</body>
+</html>

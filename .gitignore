@@ -1,0 +1,9 @@
+# Verilənlər bazası: admin şifrəsi və müştəri sifarişləri — heç vaxt GitHub-a getməməlidir
+data/
+public/uploads/*
+!public/uploads/.gitkeep
+node_modules/
+screenshots/
+.DS_Store
+*.log
+.env

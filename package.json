@@ -1,0 +1,15 @@
+{
+  "name": "frooddecor",
+  "version": "1.0.0",
+  "description": "Meyvə buketləri saytı, konstruktor və admin panel",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "export": "node tools/export-static.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

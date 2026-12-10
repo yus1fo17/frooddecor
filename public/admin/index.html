@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin panel — Frood Decor</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+  <!-- Giriş -->
+  <div class="login" id="loginView" hidden>
+    <form class="login-card" id="loginForm">
+      <div class="login-logo">🍓</div>
+      <h1>Admin panel</h1>
+      <p class="muted">Davam etmək üçün şifrəni daxil edin</p>
+      <input type="password" name="password" placeholder="Şifrə" autocomplete="current-password" required autofocus>
+      <p class="err" id="loginErr"></p>
+      <button class="btn primary block">Daxil ol</button>
+    </form>
+  </div>
+
+  <!-- Panel -->
+  <div class="app" id="appView" hidden>
+    <aside class="side">
+      <div class="brand">🍓 <span id="brandName">Frood Decor</span></div>
+      <nav id="tabs">
+        <button data-tab="orders" class="active">📦 Sifarişlər <span class="pill" id="newCount"></span></button>
+        <button data-tab="fruits">🍓 Meyvələr və qiymətlər</button>
+        <button data-tab="products">💐 Hazır buketlər</button>
+        <button data-tab="packages">🎁 Qablaşdırma</button>
+        <button data-tab="settings">⚙️ Parametrlər</button>
+      </nav>
+      <div class="side-foot">
+        <a href="/" target="_blank" class="btn ghost block">Sayta bax ↗</a>
+        <button class="btn ghost block" id="logout">Çıxış</button>
+      </div>
+    </aside>
+    <main class="main" id="main"></main>
+  </div>
+
+  <!-- Redaktə modalı -->
+  <div class="modal" id="modal">
+    <form class="modal-card" id="modalForm">
+      <div class="modal-head"><h3 id="modalTitle"></h3><button type="button" class="x" data-close>✕</button></div>
+      <div id="modalBody"></div>
+      <p class="err" id="modalErr"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close>Ləğv et</button>
+        <button class="btn primary" id="modalSave">Yadda saxla</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/admin/admin.js"></script>
+</body>
+</html>
