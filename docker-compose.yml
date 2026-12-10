@@ -1,4 +1,5 @@
 # Serverdə: ADMIN_PASSWORD=... docker compose up -d --build
+# fruitdecor.greenpos.az → GreenPOS Caddy proxy-si (greenpos_default şəbəkəsi) → frooddecor:3000
 services:
   frooddecor:
     build: .
@@ -11,3 +12,8 @@ services:
     volumes:
       - ./data:/app/data
       - ./uploads:/app/public/uploads
+    networks: [default, greenpos]
+networks:
+  greenpos:
+    external: true
+    name: greenpos_default
