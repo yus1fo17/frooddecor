@@ -7,6 +7,7 @@ import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from '../vendor/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/jsm/postprocessing/OutputPass.js';
+import { CM, SIZES, SHELL, LAYER_OF, packWidth, planDome, planRim, rimMinR } from './layout.js';
 
 const mobile = matchMedia('(max-width: 700px)').matches;
 const DPR = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
@@ -316,15 +317,23 @@ function makeKit() {
 
   // ---------- Meyvə qurucuları (yuxarı = buketdən çölə) ----------
   const mesh = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; return o; };
+  // Modeli ölçü cədvəlinə gətirir: body = meyvənin əsas gövdəsi, node = miqyaslanan qrup
+  function sized(node, body, shape) {
+    body.geometry.computeBoundingBox();
+    const b = body.geometry.boundingBox.getSize(new THREE.Vector3()).multiply(body.scale);
+    for (let o = body.parent; o && o !== node; o = o.parent) b.multiply(o.scale);
+    const size = SIZES[shape] || SIZES.generic;
+    const k = (size.d * CM) / Math.max(Math.abs(b.x), Math.abs(b.z));
+    node.scale.multiply(new THREE.Vector3(k, (size.h * CM) / Math.abs(b.y), k));
+  }
   const builders = {
-    strawberry: (_, r) => {
+    strawberry: (_, r, shape = 'strawberry') => {
       const inner = new THREE.Group();
       inner.add(mesh(G.strawberry, M.strawberryV[Math.floor(r() * M.strawberryV.length)]));
       addDrops(inner, Math.floor(r() * r() * 3), () => {
         const t = 0.25 + r() * 0.65, a = r() * Math.PI * 2, [rad, y] = strawberryProfile(t);
         return [new THREE.Vector3(Math.cos(a) * rad, y, Math.sin(a) * rad), new THREE.Vector3(Math.cos(a), 0.35, Math.sin(a)).normalize()];
       }, r);
-      inner.scale.set(0.9 + r() * 0.2, 0.85 + r() * 0.3, 0.9 + r() * 0.2);
       const cal = mesh(G.calyx[Math.floor(r() * G.calyx.length)], M.sepal);
       cal.rotation.y = r() * Math.PI * 2;
       inner.add(cal);
@@ -333,9 +342,9 @@ function makeKit() {
       // yan tərəfə əyilmiş: həm qırmızı gövdə, həm yaşıl yarpaqlar görünsün
       const tilt = new THREE.Group();
       tilt.add(inner);
-      inner.rotation.x = 0.42 + r() * 0.16; // hamısı eyni bucaqla çölə əyilir — səliqəli cərgələr
-      inner.position.y = 0.12;
-      tilt.scale.setScalar(0.95);
+      inner.rotation.x = 0.5; // hamısı eyni bucaqla çölə əyilir — səliqəli cərgələr
+      inner.position.y = SIZES[shape].h * CM * 0.25;
+      if (shape === 'strawberry') sized(inner, inner.children[0], shape);
       return tilt;
     },
     grape: (c, r) => {
@@ -350,6 +359,7 @@ function makeKit() {
         if (r() < 0.3) addDrops(g, 1, () => { const nrm = new THREE.Vector3(r() - 0.5, 0.6, r() - 0.5).normalize(); return [new THREE.Vector3(x, y, z).addScaledVector(nrm, 0.085), nrm]; }, r);
       });
       g.add(mesh(G.tube([[0, 0.42, 0], [0.02, 0.32, 0], [0, 0.18, 0]], 0.008), M.woodStem));
+      sized(g, g.children[0], 'grape');
       return g;
     },
     blueberry: (c, r) => {
@@ -358,19 +368,20 @@ function makeKit() {
         const b = new THREE.Group();
         const s = mesh(G.sphere, tinted(c || '#2c3a6b', 'blueberry')); s.scale.set(0.075, 0.066, 0.075); b.add(s);
         const crown = mesh(new THREE.TorusGeometry(0.022, 0.008, 6, 10), tinted('#1b2140', 'x')); crown.rotation.x = Math.PI / 2; crown.position.y = 0.062; b.add(crown);
-        b.position.set(x, y, z); b.rotation.set((r() - 0.5) * 1.5, r() * 6, (r() - 0.5) * 1.5);
+        b.position.set(x, y, z); b.rotation.y = r() * 6;
         g.add(b);
       });
+      sized(g, g.children[0].children[0], 'blueberry');
       return g;
     },
     cherry: (c, r) => {
       const g = new THREE.Group();
-      [[-0.1, 0.12], [0.11, 0.1]].forEach(([x, y]) => {
+      [[-0.105, 0.11], [0.105, 0.11]].forEach(([x, y]) => {
         const s = mesh(G.cherry, tinted(c || '#6d0010', 'cherry')); s.position.set(x, y, 0); s.rotation.z = x * 1.5; g.add(s);
         if (r() < 0.5) addDrops(g, 1, () => { const nrm = new THREE.Vector3(x * 4, 0.5, 0.6).normalize(); return [new THREE.Vector3(x, y, 0).addScaledVector(nrm, 0.125), nrm]; }, r);
         g.add(mesh(G.tube([[x, y + 0.11, 0], [x * 0.5, y + 0.3, 0.03], [0.01, 0.47, 0]], 0.009), M.stem));
       });
-      g.rotation.y = r() * 6;
+      sized(g, g.children[0], 'cherry');
       return g;
     },
     apple: (_, r) => {
@@ -378,38 +389,43 @@ function makeKit() {
       g.add(mesh(G.apple, M.apple));
       const st = mesh(G.tube([[0, 0.38, 0], [0.01, 0.45, 0], [0.03, 0.5, 0]], 0.012), M.woodStem); g.add(st);
       const lf = mesh(G.leaf, M.leaf); lf.position.set(0.02, 0.45, 0); lf.rotation.set(0.3, r() * 6, -1.1); lf.scale.setScalar(0.35); g.add(lf);
-      g.scale.setScalar(0.85);
+      sized(g, g.children[0], 'apple');
       return g;
     },
-    kiwi: (_, r) => slice(0.25, 0.075, M.kiwiSide, M.kiwiFace, r, 0.25),
-    orange: (_, r) => slice(0.31, 0.07, M.orangeSide, M.orangeFace, r, 1.05),
-    lemon: (_, r) => slice(0.26, 0.06, M.lemonSide, M.orangeFace, r, 1.0),
-    banana: (_, r) => slice(0.17, 0.09, M.bananaSide, M.bananaFace, r, 0.35),
+    kiwi: () => slice('kiwi', M.kiwiSide, M.kiwiFace, 0.25),
+    orange: () => slice('orange', M.orangeSide, M.orangeFace, 1.05),
+    lemon: () => slice('lemon', M.lemonSide, M.orangeFace, 1.0),
+    banana: () => slice('banana', M.bananaSide, M.bananaFace, 0.35),
     pineapple: (_, r) => {
       const g = new THREE.Group();
       const f = mesh(G.flower, M.pineapple); f.position.y = 0.03; g.add(f);
       const cv = r();
       const b = mesh(G.sphere, cv < 0.5 ? tinted('#24122b', 'grape') : cv < 0.8 ? tinted('#8e3b46', 'grape') : tinted('#7a0016', 'cherry'));
       b.scale.set(0.07, 0.075, 0.07); b.position.y = 0.16; g.add(b);
-      g.rotation.set((r() - 0.5) * 0.5, r() * 6, (r() - 0.5) * 0.5);
+      sized(g, f, 'pineapple');
       return g;
     },
-    pineappleChunk: (_, r) => { const m = mesh(G.cube, M.pineapple); m.scale.set(0.3, 0.36, 0.24); m.position.y = 0.17; m.rotation.y = r() * 6; return m; },
-    mango: (_, r) => { const m = mesh(G.cube, M.mango); m.scale.setScalar(0.26); m.position.y = 0.12; m.rotation.set(r() * 0.4, r() * 6, r() * 0.4); return m; },
-    generic: (c) => { const m = mesh(G.sphere, tinted(c || '#e63946', 'x')); m.scale.setScalar(0.2); m.position.y = 0.17; return m; },
+    pineappleChunk: () => block('pineappleChunk', M.pineapple),
+    mango: () => block('mango', M.mango),
+    generic: (c) => block('generic', tinted(c || '#e63946', 'x'), G.sphere),
   };
+  function block(shape, matl, geo = G.cube) {
+    const g = new THREE.Group(), m = mesh(geo, matl);
+    g.add(m);
+    sized(g, m, shape);
+    m.position.y = 0.5 * (geo === G.cube ? 1 : 2);
+    return g;
+  }
   // Dilim: yarıya qədər buketə batmış, bucaq altında
-  function slice(radius, h, side, face, r, tiltBase) {
+  function slice(shape, side, face, tiltBase) {
     const g = new THREE.Group();
     const m = mesh(G.slice, [side, face, face]);
-    m.scale.set(radius, h, radius);
     g.add(m);
-    g.rotation.x = tiltBase + (r() - 0.5) * 0.4;
-    g.rotation.z = (r() - 0.5) * 0.3;
+    sized(g, m, shape);
+    g.rotation.x = tiltBase;
     const wrap = new THREE.Group();
     wrap.add(g);
     wrap.position.y = 0.05 + (1 - Math.min(tiltBase, 1)) * 0.03;
-    wrap.rotation.y = r() * Math.PI * 2;
     return wrap;
   }
 
@@ -441,7 +457,7 @@ function makeKit() {
     return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.0065, 6);
   })();
   builders.chocoStrawberry = (_, r) => {
-    const tilt = builders.strawberry(_, r);
+    const tilt = builders.strawberry(_, r, 'chocoStrawberry');
     const inner = tilt.children[0];
     const v = r();
     const coat = v < 0.62 ? M.choc : v < 0.85 ? M.whiteChoc : M.pinkChoc;
@@ -449,6 +465,10 @@ function makeKit() {
     const dz = mesh(G.drizzle, coat === M.choc ? M.whiteChoc : M.choc);
     dz.rotation.y = r() * 6;
     inner.add(dip, dz);
+    // en şokolad örtüyünə, uzunluq bütün giləyə görə
+    G.chocoDip.computeBoundingBox(); G.strawberry.computeBoundingBox();
+    const k = (SIZES.chocoStrawberry.d * CM) / (G.chocoDip.boundingBox.max.x * 2);
+    inner.scale.set(k, (SIZES.chocoStrawberry.h * CM) / (G.strawberry.boundingBox.max.y - G.strawberry.boundingBox.min.y), k);
     return tilt;
   };
   SHAPES.chocoStrawberry = 30;
@@ -510,45 +530,45 @@ function makeKit() {
   G.pomCrown = teeth(12, 0.6, 0, 1, 0.75);
 
   // Dilim "ləçək": uzun ox +y (çölə), qabıq +z tərəfdə
-  function wedge(skin, flesh, r, sx, len, depth) {
+  function wedge(shape, skin, flesh) {
     const inner = new THREE.Group();
     inner.add(mesh(G.luneSkin, skin));
     [Math.PI / 2 - LUNE, Math.PI / 2 + LUNE].forEach((e) => { const f = mesh(G.luneFace, flesh); f.rotation.y = e - Math.PI; inner.add(f); });
-    inner.scale.set(sx, len, depth);
-    inner.position.y = len * 0.55;
+    const len = (SIZES[shape].h * CM) / 2;
+    inner.scale.set((SIZES[shape].d * CM) / (2 * Math.sin(LUNE)), len, SIZES[shape].d * CM);
+    inner.position.y = len * 1.1;
     const g = new THREE.Group();
     g.add(inner);
-    g.rotation.z = (r() - 0.5) * 0.25;
-    g.rotation.x = (r() - 0.5) * 0.2;
     return g;
   }
-  function ball(mat, rx, ry, r, navel = true) {
+  function ball(shape, mat, rx, ry, r, navel = true) {
     const g = new THREE.Group();
     const m = mesh(G.sphere, mat);
     m.scale.set(rx, ry, rx); m.position.y = ry * 0.85; m.rotation.y = r() * 6;
     g.add(m);
     if (navel) { const n = mesh(G.drop, M.navel); n.scale.set(rx * 0.12, rx * 0.06, rx * 0.12); n.position.y = ry * 1.84; g.add(n); }
-    g.rotation.set((r() - 0.5) * 0.4, 0, (r() - 0.5) * 0.4);
+    sized(g, m, shape);
     return g;
   }
   const isGreen = (c) => { const k = new THREE.Color(c || '#c1121f'); return k.g > k.r; };
   Object.assign(builders, {
-    appleWedge: (c, r) => wedge(isGreen(c) ? M.appleGreen : M.appleRed, M.appleFlesh, r, 0.2, 0.2, 0.15),
-    orangeWedge: (_, r) => wedge(M.orangeSide, M.orangeFlesh, r, 0.18, 0.23, 0.13),
-    mandarin: (_, r) => ball(M.mandarin, 0.17, 0.145, r),
-    lime: (_, r) => ball(M.lime, 0.16, 0.14, r),
-    greenPlum: (_, r) => { const g = ball(M.greenPlum, 0.095, 0.105, r, false); if (r() < 0.3) addDrops(g, 1, () => { const n = new THREE.Vector3(r() - 0.5, 0.8, r() - 0.5).normalize(); return [new THREE.Vector3(0, 0.09, 0).addScaledVector(n, 0.1), n]; }, r); return g; },
-    grapeBerry: (c, r) => ball(tinted(c || '#9b3b4a', 'grape'), 0.075, 0.085, r, false),
-    plum: (_, r) => { const g = ball(M.plum, 0.13, 0.14, r, false); g.add(mesh(G.tube([[0, 0.23, 0], [0.01, 0.28, 0], [0.03, 0.31, 0]], 0.008), M.woodStem)); return g; },
-    apricot: (_, r) => ball(M.apricot, 0.135, 0.13, r),
-    feijoa: (_, r) => { const g = ball(M.feijoa, 0.095, 0.145, r, false); const cr = mesh(G.pomCrown, M.pomCrown); cr.scale.set(0.03, 0.03, 0.03); cr.position.y = 0.25; g.add(cr); return g; },
-    pomegranate: (_, r) => { const g = ball(M.pomegranate, 0.25, 0.23, r, false); const cr = mesh(G.pomCrown, M.pomCrown); cr.scale.set(0.06, 0.08, 0.06); cr.position.y = 0.42; g.add(cr); return g; },
+    appleWedge: (c) => wedge('appleWedge', isGreen(c) ? M.appleGreen : M.appleRed, M.appleFlesh),
+    orangeWedge: () => wedge('orangeWedge', M.orangeSide, M.orangeFlesh),
+    mandarin: (_, r) => ball('mandarin', M.mandarin, 0.17, 0.145, r),
+    lime: (_, r) => ball('lime', M.lime, 0.16, 0.14, r),
+    greenPlum: (_, r) => { const g = ball('greenPlum', M.greenPlum, 0.095, 0.105, r, false); if (r() < 0.3) addDrops(g, 1, () => { const n = new THREE.Vector3(r() - 0.5, 0.8, r() - 0.5).normalize(); return [new THREE.Vector3(0, 0.09, 0).addScaledVector(n, 0.1), n]; }, r); return g; },
+    grapeBerry: (c, r) => ball('grapeBerry', tinted(c || '#9b3b4a', 'grape'), 0.075, 0.085, r, false),
+    plum: (_, r) => { const g = ball('plum', M.plum, 0.13, 0.14, r, false); g.add(mesh(G.tube([[0, 0.23, 0], [0.01, 0.28, 0], [0.03, 0.31, 0]], 0.008), M.woodStem)); return g; },
+    apricot: (_, r) => ball('apricot', M.apricot, 0.135, 0.13, r),
+    feijoa: (_, r) => { const g = ball('feijoa', M.feijoa, 0.095, 0.145, r, false); const cr = mesh(G.pomCrown, M.pomCrown); cr.scale.set(0.03, 0.03, 0.03); cr.position.y = 0.25; g.add(cr); return g; },
+    pomegranate: (_, r) => { const g = ball('pomegranate', M.pomegranate, 0.25, 0.23, r, false); const cr = mesh(G.pomCrown, M.pomCrown); cr.scale.set(0.06, 0.08, 0.06); cr.position.y = 0.42; g.add(cr); return g; },
     mandarinHalf: (_, r) => {
       const g = new THREE.Group(), rad = 0.16;
       const peel = mesh(G.hemiLow, M.mandarin); peel.scale.set(rad, rad * 0.85, rad);
       const face = mesh(G.disc, M.orangeFace); face.rotation.x = -Math.PI / 2; face.scale.setScalar(rad * 0.98); face.position.y = 0.002;
       g.add(peel, face); g.position.y = 0.08;
-      const w = new THREE.Group(); w.add(g); w.rotation.set((r() - 0.5) * 0.5, r() * 6, (r() - 0.5) * 0.5);
+      sized(g, peel, 'mandarinHalf');
+      const w = new THREE.Group(); w.add(g);
       return w;
     },
     kiwiCrown: (_, r) => {
@@ -558,7 +578,8 @@ function makeKit() {
       [wo, wi].forEach((w) => { w.scale.set(rad, 0.1, rad); w.position.y = 0.05; });
       const face = mesh(G.disc, M.kiwiFace); face.rotation.x = -Math.PI / 2; face.scale.setScalar(rad * 0.97); face.position.y = 0.09;
       g.add(bot, wo, wi, face); g.position.y = 0.1;
-      const w = new THREE.Group(); w.add(g); w.rotation.set((r() - 0.5) * 0.4, r() * 6, (r() - 0.5) * 0.4);
+      sized(g, bot, 'kiwiCrown');
+      const w = new THREE.Group(); w.add(g);
       return w;
     },
   });
@@ -595,35 +616,55 @@ function makeKit() {
   function makeDecor(kind) {
     const g = new THREE.Group();
     const lr = mulberry32(kind.length * 31);
-    const put = (geo, m, polar, th, rad) => { const n = new THREE.Vector3(Math.sin(polar) * Math.cos(th), Math.cos(polar), Math.sin(polar) * Math.sin(th)); const o = mesh(geo, m); o.position.copy(n).multiplyScalar(rad); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); g.add(o); };
+    const one = (geo, m, polar, th, rad) => { const n = new THREE.Vector3(Math.sin(polar) * Math.cos(th), Math.cos(polar), Math.sin(polar) * Math.sin(th)); const o = mesh(geo, m); o.position.copy(n).multiplyScalar(rad); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); g.add(o); };
+    // sağ yarıda yerləşdir, sola güzgülə
+    const put = (geo, m, polar, th, rad) => { const t = (th % Math.PI) - Math.PI / 2; one(geo, m, polar, t, rad); one(geo, m, polar, Math.PI - t, rad); };
     if (kind === 'gypsophila') {
-      for (let i = 0; i < 20; i++) put(G.gyps[i % 3], M.gyps, 1.35 + lr() * 0.25, (i / 20) * 6.28 + lr() * 0.2, 1.08);
-      for (let i = 0; i < 7; i++) put(G.gyps[i % 3], M.gyps, 0.4 + lr() * 0.9, lr() * 6.28, 1.12);
+      for (let i = 0; i < 10; i++) put(G.gyps[i % 3], M.gyps, 1.35 + lr() * 0.25, ((i + 0.5) / 10) * Math.PI + (lr() - 0.5) * 0.2, 1.08);
+      for (let i = 0; i < 4; i++) put(G.gyps[i % 3], M.gyps, 0.4 + lr() * 0.9, lr() * Math.PI, 1.12);
     } else if (kind === 'redberries') {
-      for (let i = 0; i < 16; i++) put(G.berries[i % 2], M.redBerry, lr() * 1.3, lr() * 6.28, 1.14);
+      for (let i = 0; i < 8; i++) put(G.berries[i % 2], M.redBerry, lr() * 1.3, lr() * Math.PI, 1.14);
     }
     return g;
   }
 
   G.dome = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2);
+  // az meyvəli qabda günbəz əvəzinə büzməli kahı yatağı
+  G.bed = (() => {
+    const g = G.dome.clone();
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const a = Math.atan2(z, x), r = Math.hypot(x, z);
+      const wave = Math.sin(a * 9) * Math.sin(r * 11) * 0.6 + Math.sin(a * 17 + r * 5) * 0.4;
+      p.setXYZ(i, x * (1 + 0.04 * wave * r), y + 0.45 * wave * r, z * (1 + 0.04 * wave * r));
+    }
+    g.computeVertexNormals();
+    return g;
+  })();
   function makeLeaves() {
     const leaves = new THREE.Group();
     const lr = mulberry32(5);
-    const golden = Math.PI * (3 - Math.sqrt(5));
     const N = 56;
-    for (let i = 0; i < N; i++) {
-      const cosP = 1 - ((i + 0.5) / N) * (1 - Math.cos(1.45));
-      const sinP = Math.sqrt(1 - cosP * cosP), th = i * golden + lr();
+    for (let i = 0; i < N / 2; i++) {
+      // yalnız günbəzin ətəyində yaxalıq: meyvələrin arasından yarpaq görünmür
+      const cosP = -0.14 - lr() * 0.08;
+      const sinP = Math.sqrt(1 - cosP * cosP), th = ((i + 0.5) / (N / 2)) * Math.PI - Math.PI / 2;
       const nrm = new THREE.Vector3(sinP * Math.cos(th), cosP, sinP * Math.sin(th));
       const l = mesh(G.leaf, M.leaf);
-      l.position.copy(nrm).multiplyScalar(0.9);
+      l.position.copy(nrm).multiplyScalar(0.8);
       l.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm);
       l.rotateY(lr() * Math.PI * 2);
-      l.rotateX(0.9 + lr() * 0.5);
-      l.scale.setScalar((0.7 + lr() * 0.5) * (i > N * 0.55 ? 1.25 : 0.9));
+      l.rotateX(0.2 + lr() * 0.3);
+      l.scale.setScalar(0.36 + lr() * 0.14);
       l.userData.q0 = l.quaternion.clone();
       l.userData.ph = lr() * Math.PI * 2;
-      leaves.add(l);
+      const mirrored = mesh(G.leaf, M.leaf);
+      mirrored.position.set(-l.position.x, l.position.y, l.position.z);
+      mirrored.quaternion.set(l.quaternion.x, -l.quaternion.y, -l.quaternion.z, l.quaternion.w);
+      mirrored.scale.copy(l.scale);
+      mirrored.userData = { q0: mirrored.quaternion.clone(), ph: l.userData.ph };
+      leaves.add(l, mirrored);
     }
     return leaves;
   }
@@ -719,9 +760,8 @@ function makeKit() {
       const rimT = mesh(new THREE.TorusGeometry(1.1, 0.06, 12, 72), m); rimT.rotation.x = Math.PI / 2; rimT.position.y = 0.07;
       const foot = mesh(new THREE.TorusGeometry(0.86, 0.05, 10, 72), m); foot.rotation.x = Math.PI / 2; foot.position.y = -0.54;
       const arc = new THREE.CatmullRomCurve3([[-1.08, 0.07, 0], [-0.95, 0.9, 0], [-0.5, 1.45, 0], [0, 1.6, 0], [0.5, 1.45, 0], [0.95, 0.9, 0], [1.08, 0.07, 0]].map((p) => new THREE.Vector3(...p)));
-      const handle = mesh(new THREE.TubeGeometry(arc, 64, 0.042, 10), m);
-      const handle2 = mesh(new THREE.TubeGeometry(arc, 64, 0.03, 8), m); handle2.position.z = 0.05; handle2.rotation.y = 0.02;
-      w.add(body, rimT, foot, handle, handle2);
+      w.add(body, rimT, foot);
+      for (const z of [-0.032, 0.032]) { const handle = mesh(new THREE.TubeGeometry(arc, 64, 0.034, 10), m); handle.position.z = z; w.add(handle); }
       w.userData.bottom = -0.59;
       w.userData.top = 1.64;
     } else if (style === 'hatbox') {
@@ -758,65 +798,70 @@ function makeKit() {
 // detail = { lines: [{ fruit, grams }], pkg?, style? }
 // =====================================================================
 const UP = new THREE.Vector3(0, 1, 0);
-// hər formanın günbəzdə tutduğu təxmini radius
-// Meyvələr arası boşluq: 1 = sıx, 1.2+ = aralıqlı
-const GAP = 0.86;
-const FOOT = { strawberry: 0.115, chocoStrawberry: 0.12, greenPlum: 0.1, cherry: 0.13, grapeBerry: 0.08, grape: 0.17, blueberry: 0.13, mandarin: 0.17, mandarinHalf: 0.16, lime: 0.16, kiwiCrown: 0.125, pineapple: 0.27, feijoa: 0.1, pomegranate: 0.25, plum: 0.13, apricot: 0.135, apple: 0.25, kiwi: 0.24, orange: 0.3, lemon: 0.26, banana: 0.17, pineappleChunk: 0.18, mango: 0.15, generic: 0.2 };
-// Real ölçü nisbətləri (mandarin ≈ 6 sm = 1.0 əsas): modellər bir-birinə görə düzgün böyüklükdə olsun.
-// Çiyələk ~3.5 sm, ananas çiçəyi ~8 sm, kivi tacı ~5 sm, gilas ~2 sm, üzüm giləsi ~2 sm
-const SIZE = { strawberry: 0.58, chocoStrawberry: 0.6, pineapple: 0.74, kiwiCrown: 1.12, cherry: 0.8, grapeBerry: 0.9 };
-for (const k in SIZE) FOOT[k] *= SIZE[k];
+// Hazır məhsulların ən böyüyü ~125 ədəddir; hədd onların heç birini kəsmir
+const MAX_ITEMS = 240;
+// Kağız olmayan qab bundan kiçik olmur: az meyvə yataqda oturur.
+// Hədlər hazır məhsulların ən kiçiyindən aşağıdır (səbət R ≈ 0.56, qutu və kasa R ≈ 0.39)
+const MIN_BASKET = 0.52, MIN_BOX = 0.38;
+// yataqda dilimlər varsa, qab bir dilim uzunluğuna görə bir az enli olur
+const MIN_LEAN = 0.55;
+// meyvə topasının öz R-i bundan kiçikdirsə, günbəz alınmır: meyvə yataqda oturur
+const BED_R = 0.31;
+// Günbəzdəki boş pay bundan çoxdursa, meyvə günbəzi örtmür (hazır məhsullarda ≤ 8%)
+const SPARSE_HOLES = 0.2;
 const OVERHEAD = [1.2, 7, 2.2]; // qısa kölgə — kiçik kadrlarda kənardan kəsilməsin
 // =====================================================================
 // NAXIŞLAR — vurğu meyvəsi yuxarıdan baxanda forma yaradır (Fruit Decor üslubu)
 // u: sağ(+)/sol, v: ön(+)/arxa — hər ikisi [-1,1]
 // =====================================================================
-const maskCache = new Map();
-function glyphMask(kind, text) {
-  const key = kind + ':' + text;
-  if (maskCache.has(key)) return maskCache.get(key);
-  const N = 48, c = document.createElement('canvas');
+// Hərfin onurğa xətti (bir piksel qalınlığında): meyvələr hərfin cizgisi boyunca düzülür, ləkə əmələ gətirmir
+const glyphCache = new Map();
+function glyphLine(text) {
+  if (glyphCache.has(text)) return glyphCache.get(text);
+  const N = 64, c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
   g.fillStyle = '#000';
-  if (kind === 'heart') {
-    g.translate(24, 25); g.scale(0.66, 0.66); g.translate(-24, -24); // günbəzin üst hissəsində qalsın
-    g.beginPath();
-    g.moveTo(24, 42);
-    g.bezierCurveTo(6, 30, 3, 18, 9, 11); g.bezierCurveTo(15, 4, 22, 7, 24, 14);
-    g.bezierCurveTo(26, 7, 33, 4, 39, 11); g.bezierCurveTo(45, 18, 42, 30, 24, 42);
-    g.closePath();
-    g.lineWidth = 12; g.lineJoin = 'round'; g.strokeStyle = '#000';
-    g.stroke(); // kontur ürək — Fruit Decor-da ürək xətt kimi düzülür
-  } else {
-    g.font = `900 ${N * 0.9}px Arial, sans-serif`;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(text, N / 2, N / 2 + 2);
-  }
+  g.font = `bold ${N * 0.9}px Arial, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, N / 2, N / 2 + 2);
   const src = g.getImageData(0, 0, N, N).data;
-  let a = new Float32Array(N * N);
-  for (let i = 0; i < N * N; i++) a[i] = src[i * 4 + 3] / 255;
-  // 2 keçidli qutu bulanıqlığı — kənarlara doğru azalan "uyğunluq"
-  for (let pass = 0; pass < 2; pass++) {
-    const b = new Float32Array(N * N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      let s = 0, n = 0;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const xx = x + dx, yy = y + dy;
-        if (xx >= 0 && yy >= 0 && xx < N && yy < N) { s += a[yy * N + xx]; n++; }
+  const a = Uint8Array.from({ length: N * N }, (_, i) => (src[i * 4 + 3] > 127 ? 1 : 0));
+  // Zhang–Suen incəltmə
+  const at = (x, y) => (x >= 0 && y >= 0 && x < N && y < N ? a[y * N + x] : 0);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const step of [0, 1]) {
+      const drop = [];
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        if (!a[y * N + x]) continue;
+        const p = [at(x, y - 1), at(x + 1, y - 1), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1), at(x - 1, y + 1), at(x - 1, y), at(x - 1, y - 1)];
+        const n = p.reduce((s, v) => s + v, 0);
+        const turns = p.reduce((s, v, i) => s + (!v && p[(i + 1) % 8] ? 1 : 0), 0);
+        if (n < 2 || n > 6 || turns !== 1) continue;
+        if (step ? p[0] * p[2] * p[6] || p[0] * p[4] * p[6] : p[0] * p[2] * p[4] || p[2] * p[4] * p[6]) continue;
+        drop.push(y * N + x);
       }
-      b[y * N + x] = s / n;
+      drop.forEach((i) => (a[i] = 0));
+      if (drop.length) changed = true;
     }
-    a = b;
   }
-  const f = (u, v) => {
-    const x = Math.min(N - 1, Math.max(0, Math.round((u * 0.92 + 1) / 2 * (N - 1))));
-    const y = Math.min(N - 1, Math.max(0, Math.round((v * 0.92 + 1) / 2 * (N - 1))));
-    return a[y * N + x];
-  };
-  maskCache.set(key, f);
-  return f;
+  const pts = [];
+  a.forEach((v, i) => v && pts.push([i % N, Math.floor(i / N)]));
+  if (!pts.length) pts.push([N / 2, N / 2]);
+  // hündürlüyü günbəzin 3/4-ü qədər böyüt
+  const range = (k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))];
+  const [x0, x1] = range(0), [y0, y1] = range(1);
+  const scale = 1.5 / Math.max(x1 - x0, y1 - y0, 1);
+  const line = pts.map(([x, y]) => [(x - (x0 + x1) / 2) * scale, (y - (y0 + y1) / 2) * scale]);
+  glyphCache.set(text, line);
+  return line;
 }
+// Ürək xətti (yuxarıdan baxanda, +v = ön): meyvə xəttə nə qədər yaxındırsa, bir o qədər uyğundur
+const HEART = Array.from({ length: 240 }, (_, i) => {
+  const t = (i / 240) * Math.PI * 2;
+  return [(16 * Math.sin(t) ** 3) * 0.043, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t) + 2) * 0.043];
+});
 function patternScore(p, u, v, seed) {
   const r = Math.hypot(u, v), th = Math.atan2(v, u);
   switch (p.type) {
@@ -824,15 +869,13 @@ function patternScore(p, u, v, seed) {
     case 'ring': return -Math.abs(r - 0.55);
     case 'stripes': { const k = (v + 1) * 1.75; return -Math.abs(k - Math.floor(k) - 0.5) * 2 + 0.6; }
     case 'spiral': { const ph = r * 2.2 - th / (Math.PI * 2); return -Math.abs(ph - Math.round(ph)) - r * 0.15; }
-    case 'heart': return glyphMask('heart', '')(u, v);
-    case 'letter': return glyphMask('text', String(p.text || 'A').slice(0, 1))(u, v);
+    case 'heart': return -Math.min(...HEART.map(([x, y]) => Math.hypot(u - x, v - y)));
+    case 'letter': return -Math.min(...glyphLine(String(p.text || 'A').slice(0, 1)).map(([x, y]) => Math.hypot(u - x, v - y)));
     default: return seed; // mix
   }
 }
-const LAYER_OF = { appleWedge: 0, orangeWedge: 0, pomegranate: 1, pineapple: 1, mandarin: 1, lime: 1, apple: 1, orange: 1, kiwiCrown: 2, kiwi: 2, mandarinHalf: 2, feijoa: 2, plum: 2, apricot: 2, strawberry: 2, chocoStrawberry: 2, banana: 2, lemon: 2, grapeBerry: 3, grape: 3, cherry: 3, blueberry: 3, greenPlum: 3 };
-
 class Bouquet {
-  constructor({ maxItems = 110 } = {}) {
+  constructor({ maxItems = MAX_ITEMS } = {}) {
     const K = (this.K = getKit());
     this.maxItems = maxItems;
     this.root = new THREE.Group();
@@ -859,8 +902,12 @@ class Bouquet {
     this.wob = { x: 0, z: 0, vx: 0, vz: 0 };
     this._q = new THREE.Quaternion();
     this.live = new Map();
+    this.plans = new Map(); // son tərkiblərin düzülüş planı
+    this.sig = null;
+    this.bed = false;
     this.R = this.targetR = 0.7;
     this.count = 0;
+    this.shell = { yc: 0, h: SHELL };
     this.initialized = false;
     this.style = null;
     this.setStyle('paper');
@@ -878,12 +925,24 @@ class Bouquet {
     this.wrapped = this.K.WRAPS.includes(style);
   }
   get bottom() { return (this.wrapper.userData.bottom || -1.8) * this.R; }
+  // üfüqi radius: qab, yaxalıq və ən kənardakı meyvə/dilim ucu (buket fırlananda da kadrda qalsın)
+  get radius() {
+    const R = this.targetR;
+    let r = R * (this.wrapped ? 1.38 : 1.23 * this.ox);
+    for (const e of this.live.values()) {
+      if (e.removing || !e.home) continue;
+      const reach = e.layer === 0 ? (SIZES[e.shape] || SIZES.generic).h * CM : packWidth(e.shape) / 2;
+      r = Math.max(r, Math.hypot(e.home.x * this.ox, e.home.z) * R + reach);
+    }
+    return r;
+  }
   // meyvələr R ilə böyümür — üst hədd = mərkəz radiusu + meyvə hündürlüyü
   get top() { return Math.max(this.R * 0.95 + 0.42, (this.wrapper.userData.top || 0) * this.R); }
   reset() {
     this.asm = null; this.fBase = this.fDecor = 1;
     for (const e of this.live.values()) this.fruitRoot.remove(e.obj);
     this.live.clear();
+    this.sig = null;
     this.initialized = false;
   }
   update(detail) {
@@ -903,6 +962,11 @@ class Bouquet {
     }
     // bəzəklər (gipsofila, giləmeyvə) və kahı
     const decor = detail.decor || [];
+    // eyni tərkib təkrar gəlirsə (məs. səhifə hissəsi görünəndə), heç nə hesablanmır
+    const composition = JSON.stringify([this.style, detail.pattern || null, detail.center || null, items.map((it) => [it.key, it.shape, it.fruit.color])]);
+    const sig = JSON.stringify([composition, decor, !!detail.decorExplicit]);
+    if (sig === this.sig) return;
+    this.sig = sig;
     if (decor.join() !== this.decorKey) { this.decorKey = decor.join(); this.decor.clear(); decor.forEach((d) => this.decor.add(K.makeDecor(d))); }
     this.useLettuce = decor.includes('lettuce') || (!this.wrapped && !detail.decorExplicit);
 
@@ -918,169 +982,92 @@ class Bouquet {
     const rimGroups = Object.values(rimBy).map((g) => g.sort((a, b) => hash(a.key) - hash(b.key)));
     const nd = domeAll.length, nr = rimGroups.reduce((s, g) => s + g.length, 0);
     this.count = nd + nr;
-    // radius = meyvələrin ümumi "örtük sahəsi"nə görə — günbəz boşluqsuz dolsun
-    const foot = domeAll.reduce((sum, it) => sum + (FOOT[it.shape] || 0.18) ** 2, 0);
-    const rimCirc = nr ? (nr * 0.11 * GAP) / Math.min(3, Math.max(1, Math.ceil(nr / 34))) / (2 * Math.PI) : 0;
-    this.targetR = Math.max(0.5, Math.sqrt(foot / 1.55) * GAP, rimCirc);
-    const maxPolar = (nr ? 90 : nd < 6 ? 55 : 84) * Math.PI / 180;
-    const golden = Math.PI * (3 - Math.sqrt(5));
+    const maxPolar = (nr ? 84 : nd < 6 ? 55 : 86) * Math.PI / 180; // ləçək halqası varsa, aşağı sıra onun üstündə qalır
+    // meyvə mərkəzlərinin səthi: səbətdə bir az yastı, qabın ağzından azca yuxarıda
+    const shell = (this.shell = nr ? { yc: 0.22, h: SHELL * 0.9 } : { yc: 0.04, h: SHELL * 0.95 });
+    const rimItems = rimGroups.flat().map((it) => ({ ...it, fruitId: it.fruit.id }));
+    const kind = pattern?.type && pattern.type !== 'mix' ? pattern.type : center ? 'center' : null;
+    let cached = this.plans.get(composition);
+    if (!cached) {
+      const rimR = rimMinR(rimItems, this.ox);
+      const dome = domeAll.map((it) => ({ ...it, fruitId: it.fruit.id })).sort((a, b) => hash(a.key) - hash(b.key));
+      const solve = (minR) => planDome(dome, {
+        ox: this.ox, rise: !!nr, maxPolar, minR, height: shell.h / SHELL, center, accent: accentId, pattern: kind,
+        score: (u, v, i) => patternScore(pattern, u, v, hash('m' + i)) + hash('t' + i) * 1e-3,
+      });
+      let plan = solve(Math.max(0.3, rimR));
+      const floor = this.wrapped ? 0 : !this.style.startsWith('basket') ? MIN_BOX : nr ? MIN_LEAN : MIN_BASKET;
+      // bed = meyvə topası günbəz üçün çox kiçikdir (və ya yoxdur). Dilimlər R-i böyüdübsə və
+      // günbəz seyrəkdirsə, topanın öz ölçüsü ayrıca hesablanır
+      const tight = !this.wrapped && nd > 0 && rimR > 0.3 && plan.holes > SPARSE_HOLES ? solve(0.3) : plan;
+      const bed = !nd || (!this.wrapped && tight.R < BED_R);
+      if (bed) plan = tight;
+      cached = { plan, bed, size: bed ? Math.max(plan.R, rimR, floor) : plan.R };
+      this.plans.set(composition, cached);
+      if (this.plans.size > 8) this.plans.delete(this.plans.keys().next().value);
+    }
+    const { plan, bed, size } = cached;
+    this.bed = bed;
+    this.base.geometry = bed ? K.G.bed : K.G.dome;
+    this.base.material = bed ? K.M.lettuce : K.M.baseDark;
+    this.targetR = size;
+    // kiçik buketdə meyvə qaba nisbətən iridir: kağızı deşməsin deyə günbəz qaldırılır
+    if (!nr) shell.yc = Math.max(0.04, 0.11 / plan.R - 0.12);
+    const slots = [];
     const keep = new Set();
     let added = 0;
-    const slots = [];
-    // 1) günbəz yerləri (Fibonacci) — meyvədən asılı deyil
-    const geo = [];
-    const sMax = Math.sin(maxPolar);
-    for (let i = 0; i < nd; i++) {
-      const cosP = 1 - ((i + 0.5) / nd) * (1 - Math.cos(maxPolar));
-      const sinP = Math.sqrt(1 - cosP * cosP);
-      const th = i * golden;
-      const normal = new THREE.Vector3(sinP * Math.cos(th), cosP, sinP * Math.sin(th));
-      const home = normal.clone().multiplyScalar(0.95); if (nr) home.y = home.y * 1.15 + 0.12; // səbətdə günbəz hündür
-      geo.push({ i, normal, home, u: normal.x / sMax, v: normal.z / sMax, quat: new THREE.Quaternion().setFromUnitVectors(UP, normal) });
+    const basis = new THREE.Matrix4(), X = new THREE.Vector3(), Z = new THREE.Vector3(), T = new THREE.Vector3();
+    for (const { item, phi, t, accent, lift, filler } of plan.slots) {
+      const sinP = Math.sin(phi), cosP = Math.cos(phi);
+      const normal = new THREE.Vector3(sinP * Math.cos(t), cosP, sinP * Math.sin(t));
+      // yerli Z oxu radial olaraq çölə baxsın: əyilən meyvələr (çiyələk) hamısı mərkəzdən çölə yönəlir
+      X.set(Math.sin(t), 0, -Math.cos(t));
+      Z.crossVectors(X, normal).normalize();
+      X.crossVectors(normal, Z).normalize();
+      const quat = new THREE.Quaternion().setFromRotationMatrix(basis.makeBasis(X, normal, Z));
+      // cüt gilas diaqonal durur (güzgü tərəfdə əks bucaqla): qonşu cütlər bir-birinin içinə girmir
+      const side = Math.cos(t);
+      if (item.shape === 'cherry' && Math.abs(side) > 1e-6) quat.multiply(this._q.setFromAxisAngle(UP, Math.sign(side) * Math.PI / 4));
+      // meyvənin gövdəsinin mərkəzi səthdə otursun: model nöqtəsi mərkəz qədər geri çəkilir
+      const center = this.centerOf(item).applyQuaternion(quat);
+      // xırda vurğu meyvəsi bir az qabarıq dursun — çiyələklərin altında itməsin
+      const out = filler ? 0.02 : lift && SIZES[item.shape]?.d < 3.5 ? 0.03 : 0;
+      const home = new THREE.Vector3(
+        SHELL * normal.x - (center.x - out * normal.x) / (plan.R * this.ox),
+        shell.yc + shell.h * normal.y - (center.y - out * normal.y) / plan.R,
+        SHELL * normal.z - (center.z - out * normal.z) / plan.R,
+      );
+      slots.push({ it: item, center, filler, normal, home, quat, layer: accent ? 4 : LAYER_OF[item.shape] ?? 2, ord: cosP });
     }
-    // 2) vurğu meyvəsi naxışa görə ən uyğun yerləri tutur
-    const pat = pattern || (center ? { type: 'center' } : null);
-    const accents = accentId ? domeAll.filter((it) => it.fruit.id === accentId) : [];
-    const others = domeAll.filter((it) => !accents.includes(it));
-    let free = geo;
-    if (pat && accents.length) {
-      const ranked = geo.map((g) => ({ g, s: patternScore(pat, g.u, g.v, hash('m' + g.i)) + hash('t' + g.i) * 1e-3 })).sort((a, b) => b.s - a.s);
-      // vurğu meyvələri bir az qabarıq dursun — çiyələklərin altında itməsin
-      // (iri mərkəz meyvəsi — nar, ananas — qaldırılmır və böyüdülmür)
-      const small = (FOOT[accents[0].shape] || 0.12) < 0.16;
-      const lift = small ? 0.12 / Math.max(0.5, this.targetR) : 0;
-      const boost = small ? 1.15 : 1;
-      accents.forEach((it, k) => { const g = ranked[k].g; g.layer = 4; g.home = g.home.clone().addScaledVector(g.normal, lift); g.lift = lift; g.boost = boost; slots.push({ it, ...g }); });
-      const used = new Set(ranked.slice(0, accents.length).map((x) => x.g));
-      free = geo.filter((g) => !used.has(g));
-    }
-    // 3) əsas meyvələr (nar, ananas, mandarin) bərabər addımla, qalanı qarışıq
-    const anchors = others.filter((it) => LAYER_OF[it.shape] === 1).sort((a, b) => hash(a.key) - hash(b.key));
-    const rest = others.filter((it) => LAYER_OF[it.shape] !== 1).sort((a, b) => hash(a.key) - hash(b.key));
-    const stride = anchors.length ? free.length / anchors.length : 0;
-    const anchorAt = new Set(anchors.map((_, a) => Math.min(free.length - 1, Math.floor((a + 0.5) * stride))));
-    let ai = 0, ri = 0;
-    free.forEach((g, idx) => {
-      const it = anchorAt.has(idx) && ai < anchors.length ? anchors[ai++] : rest[ri++] || anchors[ai++];
-      if (it) { g.layer = LAYER_OF[it.shape] ?? 2; slots.push({ it, ...g }); }
-    });
-    // 4) Naxış forması yoxdursa: SİMMETRİK halqalar (Instagram-dakı kimi).
-    //    Ən üstdə mərkəz meyvəsi, sonra konsentrik halqalar; hər halqada eyni növ meyvələr
-    //    bərabər bucaqla növbələşir. Hər meyvə öz ölçüsü qədər yer tutur — boşluq qalmır.
-    const domeSlots = slots.filter((x) => x.layer !== 0);
-    if ((!pat || pat.type === 'center') && domeSlots.length) {
-      const dome = domeSlots;
-      let R0 = this.targetR;
-      const width = (x) => (1.56 * (FOOT[x.it.shape] || 0.18) * GAP) / R0; // bucaq eni (radian)
-      // qruplar: mərkəz → əsas (iri) → orta → doldurma; hər qrup eyni meyvə
-      const byFruit = new Map();
-      dome.forEach((x) => { const k = x.it.fruit.id; if (!byFruit.has(k)) byFruit.set(k, []); byFruit.get(k).push(x); });
-      const groups = [...byFruit.values()].sort((g1, g2) =>
-        ((g2[0].it.fruit.id === center) - (g1[0].it.fruit.id === center)) ||
-        ((LAYER_OF[g1[0].it.shape] ?? 2) - (LAYER_OF[g2[0].it.shape] ?? 2)) ||
-        ((FOOT[g2[0].it.shape] || 0.18) - (FOOT[g1[0].it.shape] || 0.18)) || (g2.length - g1.length));
-      const place = (x, phi, th) => {
-        x._phi = phi; x._th = th;
-        const sinP = Math.sin(phi), cosP = Math.cos(phi);
-        const normal = new THREE.Vector3(sinP * Math.cos(th), cosP, sinP * Math.sin(th));
-        const home = normal.clone().multiplyScalar(0.95); if (nr) home.y = home.y * 1.15 + 0.12;
-        if (x.lift) home.addScaledVector(normal, x.lift);
-        // yerli Z oxu radial olaraq çölə baxsın: əyilən meyvələr (çiyələk) hamısı mərkəzdən çölə yönəlir
-        const X = new THREE.Vector3(Math.sin(th), 0, -Math.cos(th));
-        const Z = new THREE.Vector3().crossVectors(X, normal).normalize();
-        X.crossVectors(normal, Z).normalize();
-        x.normal = normal; x.home = home; x.ord = cosP; x.quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, normal, Z));
-      };
-      const run = () => {
-      const queue = groups.map((g) => g.slice());
-      // ən üst: mərkəz meyvəsi (yoxdursa ən iri meyvədən biri)
-      let phi, ringNo = 0;
-      const first = queue[0];
-      if (first.length > 1 && first.length <= 6 && first[0].it.fruit.id === center) {
-        // 2–6 mərkəz meyvəsi: ortada simmetrik kiçik halqa (üçbucaq, kvadrat ...)
-        const n = first.length, w = width(first[0]);
-        const ph = Math.asin(Math.min(1, (n * w * 0.95) / (2 * Math.PI)));
-        first.splice(0).forEach((x, k) => place(x, ph, (k / n) * Math.PI * 2));
-        phi = ph + w * 0.5;
-        ringNo = 1;
-      } else {
-        const top = first.shift();
-        place(top, 0, 0);
-        phi = width(top) * 0.5;
-      }
-      while (queue.some((g) => g.length)) {
-        const head = queue.find((g) => g.length);
-        const w0 = width(head[0]);
-        phi += w0 * 0.5;
-        const circ = 2 * Math.PI * Math.max(0.05, Math.sin(Math.min(phi, Math.PI / 2)));
-        // halqanı doldur
-        const ring = [];
-        let used = 0;
-        for (const g of queue) {
-          while (g.length && used + width(g[0]) * 0.92 <= circ) { const x = g.shift(); used += width(x); ring.push(x); }
-          if (used + w0 * 0.92 > circ) break;
-        }
-        if (!ring.length) ring.push(head.shift());
-        // hər növü halqa boyu bərabər payla (simmetriya)
-        const cnt = {}, seen = {};
-        ring.forEach((x) => (cnt[x.it.fruit.id] = (cnt[x.it.fruit.id] || 0) + 1));
-        const tOff = {}; let t = 0;
-        Object.keys(cnt).forEach((k) => (tOff[k] = (t++ * 0.37) % 1));
-        ring.forEach((x) => { const k = x.it.fruit.id; const j = (seen[k] = (seen[k] || 0) + 1) - 1; x._key = (j + 0.5 + tOff[k] * 0.01) / cnt[k]; });
-        ring.sort((p1, p2) => p1._key - p2._key);
-        // bucaqlar: eni nisbətində, bütün halqaya bərabər yayılmış
-        const total = ring.reduce((sum, x) => sum + width(x), 0);
-        const rot = (ringNo % 2) * 0.5 * (2 * Math.PI / ring.length);
-        let acc = 0;
-        let maxW = 0;
-        ring.forEach((x) => { const w = width(x); place(x, phi, rot + ((acc + w / 2) / total) * 2 * Math.PI); acc += w; maxW = Math.max(maxW, w); });
-        phi += maxW * 0.5;
-        ringNo++;
-      }
-      return phi;
-      };
-      // Günbəzin ölçüsü meyvələrə uyğunlaşır: halqalar qabın kənarına (maxPolar) dəqiq çatsın —
-      // az meyvədə günbəz kiçilir (havada "papaq" qalmır), çoxda böyüyür (üst-üstə yığılmır)
-      const floorR = Math.max(0.3, rimCirc);
-      let end = run();
-      for (let it = 0; it < 4 && Math.abs(end - maxPolar) > maxPolar * 0.04; it++) {
-        const want = Math.max(floorR, R0 * Math.min(1.3, Math.max(0.6, end / maxPolar)));
-        if (Math.abs(want - R0) < 1e-3) break;
-        R0 = want; end = run();
-      }
-      this.targetR = R0;
-      // hələ də çatmırsa (minimum ölçü) — halqaları bərabər aralıqla aşağı yay
-      if (end < maxPolar * 0.96) { const k = maxPolar / end; dome.forEach((x) => place(x, x._phi * k, x._th)); }
-    }
-    if (nr) {
-      const cap = Math.max(8, Math.floor((2 * Math.PI * this.targetR * 1.1) / (0.11 * GAP)));
-      const rows = Math.min(3, Math.ceil(nr / cap));
-      const per = Math.ceil(nr / rows);
-      const m = new THREE.Matrix4(), X = new THREE.Vector3(), T = new THREE.Vector3();
-      const G = rimGroups.length;
-      for (let j = 0; j < nr; j++) {
-        const row = j % rows, k = Math.floor(j / rows), cnt = Math.min(per, Math.ceil((nr - row) / rows));
-        let gi = (k + row) % G;
-        for (let t = 0; t < G && !rimGroups[gi].length; t++) gi = (gi + 1) % G;
-        const it = rimGroups[gi].shift();
-        const th = ((k + (row % 2) * 0.5) / cnt) * Math.PI * 2 + hash(it.key + 'j') * 0.08;
-        const down = (22 + row * 16 + hash(it.key + 'd') * 8) * Math.PI / 180;
-        const d = new THREE.Vector3(Math.cos(th) * Math.cos(down), -Math.sin(down), Math.sin(th) * Math.cos(down));
-        T.copy(UP).addScaledVector(d, -d.y).normalize();
-        X.crossVectors(d, T);
-        const quat = new THREE.Quaternion().setFromRotationMatrix(m.makeBasis(X, d, T));
-        slots.push({ it, normal: d, home: new THREE.Vector3(Math.cos(th) * (0.98 - row * 0.03), 0.24 - row * 0.13, Math.sin(th) * (0.98 - row * 0.03)), quat, layer: 0, ord: row * 10 + (th / (Math.PI * 2)) });
+    // yataqda: meyvə topasının ən alt nöqtəsi kahıya otursun; koordinatlar qabın ölçüsünə nisbətən saxlanır
+    if (bed && slots.length) {
+      const bottom = Math.min(...slots.map((s) => (shell.yc + shell.h * s.normal.y) * plan.R - ((SIZES[s.it.shape] || SIZES.generic).h * CM) / 2));
+      for (const s of slots) {
+        s.home.multiplyScalar(plan.R);
+        s.home.y += size * 0.11 - bottom;
+        s.home.divideScalar(size);
       }
     }
-    slots.forEach(({ it, normal, home, quat, layer, ord, boost }) => {
+    for (const { item, row, t } of planRim(rimItems, size, this.ox)) {
+      // dolu buketdə dilim qabın ağzından aşağı sallanır; yataqda isə içəridən qalxıb kənara söykənir
+      const down = (bed ? -(20 + row * 14) : 22 + row * 16) * Math.PI / 180;
+      const out = Math.atan2(Math.sin(t) * this.ox, Math.cos(t)); // ellipsin xarici istiqaməti
+      const d = new THREE.Vector3(Math.cos(out) * Math.cos(down), -Math.sin(down), Math.sin(out) * Math.cos(down));
+      T.copy(UP).addScaledVector(d, -d.y).normalize();
+      X.crossVectors(d, T);
+      const quat = new THREE.Quaternion().setFromRotationMatrix(basis.makeBasis(X, d, T));
+      // yataqda dilimin dibi içəridədir ki, ortası qabın kənarına (R·1.1) dəysin
+      const rad = bed ? Math.max(0.45, 1.1 - 0.3 / size) - row * 0.08 : 0.98 - row * 0.03;
+      const y = bed ? 0.11 + (row * 0.05) / size : 0.24 - row * 0.13;
+      slots.push({ it: item, normal: d, home: new THREE.Vector3(Math.cos(t) * rad, y, Math.sin(t) * rad), quat, layer: 0, ord: row * 10 + t / (Math.PI * 2) });
+    }
+    slots.forEach(({ it, center, filler, normal, home, quat, layer, ord }) => {
       keep.add(it.key);
       let e = this.live.get(it.key);
       if (!e || e.shape !== it.shape || e.color !== it.fruit.color) {
         if (e) this.fruitRoot.remove(e.obj);
         const obj = new THREE.Group();
-        const model = K.builders[it.shape](it.fruit.color, mulberry32(Math.floor(hash(it.key + 'b') * 1e9)));
-        model.scale.multiplyScalar(SIZE[it.shape] || 1);
-        obj.add(model);
+        obj.add(K.builders[it.shape](it.fruit.color, mulberry32(Math.floor(hash(it.key + 'b') * 1e9))));
         obj.scale.setScalar(0.001);
         const drop = this.initialized; // sonradan əlavə olunanda yuxarıdan düşür
         e = { obj, shape: it.shape, color: it.fruit.color, scale: drop ? 0.6 : 0.001, sv: 0, vel: new THREE.Vector3(), delay: Math.random() * (drop ? 0.35 : 0.3), phase: Math.random() * 6.28, qcur: quat.clone(), hover: false, hv: 0, sq: 0, sqv: 0, landed: !drop };
@@ -1094,15 +1081,30 @@ class Bouquet {
       }
       e.removing = false;
       e.normal = normal;
+      e.center = center; // model nöqtəsindən gövdə mərkəzinə (ləçək dilimində yoxdur)
+      e.filler = !!filler;
       e.home = home;
       e.quat = quat;
-      e.sizeJitter = (0.97 + hash(it.key + 's') * 0.06) * (boost || 1); // eyni ölçü — səliqəli
-      e.layer = layer ?? 2;
-      e.ord = ord ?? normal.y; // günbəzdə: aşağıdan yuxarı yığılır
+      e.layer = layer;
+      e.ord = ord; // günbəzdə: aşağıdan yuxarı yığılır
     });
     for (const [k, e] of this.live) if (!keep.has(k)) e.removing = true;
     if (added) { const f = Math.min(added, 5) * 0.12; this.wob.vx += (Math.random() - 0.5) * f; this.wob.vz += (Math.random() - 0.5) * f; }
     this.initialized = true;
+  }
+  // Meyvə gövdəsinin mərkəzi modelin öz oxlarında (forma üzrə bir dəfə hesablanır)
+  centerOf(item) {
+    const cache = (this.K.centers ||= new Map());
+    if (!cache.has(item.shape)) {
+      const model = this.K.builders[item.shape](item.fruit.color, mulberry32(1));
+      model.updateMatrixWorld(true);
+      let body = null;
+      // dəstə formalarında (gilas, üzüm) bütün model, qalanlarında əsas gövdə
+      if (['cherry', 'grape', 'blueberry'].includes(item.shape)) body = model;
+      else model.traverse((o) => { if (o.isMesh && !body) body = o; });
+      cache.set(item.shape, new THREE.Box3().setFromObject(body).getCenter(new THREE.Vector3()));
+    }
+    return cache.get(item.shape).clone();
   }
   // Reels-dəki kimi addım-addım yığılma: kahı → ləçəklər → əsas → orta/doldurma → naxış → bəzək
   assemble() {
@@ -1138,7 +1140,7 @@ class Bouquet {
     this.asm = { t: 0, decorAt: t, end: t + 2.6, phases, label: phases[0].label };
     return phases;
   }
-  goalScale(e) { return e.removing ? 0 : e.sizeJitter * 1.1; }
+  goalScale(e) { return e.removing ? 0 : 1; }
   // Animasiyasız son vəziyyət (statik şəkillər üçün)
   settle() {
     this.R = this.targetR;
@@ -1154,14 +1156,24 @@ class Bouquet {
     const R = this.R;
     const ox = this.ox;
     this.wrapper.scale.set(R * ox, R, R);
-    this.base.scale.set(R * 0.93 * ox, R * 0.55, R * 0.93);
+    // altlıq meyvə mərkəzlərinin səthindən azca içəridə: meyvələr onun üstündə oturur
+    const { yc, h } = this.shell;
+    const depth = Math.min(0.07, R * 0.12);
+    if (this.bed) {
+      this.base.position.y = R * 0.06;
+      this.base.scale.set(R * 0.93 * ox, R * 0.1, R * 0.93);
+    } else {
+      this.base.position.y = R * yc;
+      this.base.scale.set((R * SHELL - depth) * ox, R * h - depth, R * SHELL - depth);
+    }
+    this.base.visible = this.count > 0;
     const fb = this.fBase ?? 1, fd = this.fDecor ?? 1;
     this.leaves.scale.set(R * ox * fb, R * fb, R * fb);
     this.leaves.visible = this.count > 0 && !this.useLettuce;
     this.lettuce.scale.set(R * 0.97 * ox * fb, R * (0.3 + 0.7 * fb), R * 0.97 * fb);
     this.lettuce.position.y = R * 0.0;
     this.lettuce.visible = this.count > 0 && this.useLettuce;
-    this.decor.scale.set(R * ox * fd, R * fd, R * fd);
+    this.decor.scale.set(R * ox * fd, R * fd * (this.bed ? 0.25 : 1), R * fd);
     this.decor.visible = this.count > 0 && fd > 0.01;
     const bottom = this.bottom;
     this.blob.position.y = bottom + 0.002;
@@ -1222,10 +1234,14 @@ class Bouquet {
   // Klik: meyvə hoppanır
   poke(e) { e.sv += 5; e.sqv -= 4; e.vel.addScaledVector(e.normal, 1.6); this.wob.vx += (Math.random() - 0.5) * 0.15; this.wob.vz += (Math.random() - 0.5) * 0.15; }
   // Kameranın hədəfi və məsafəsi
-  framing(aspect, tight = 1) {
+  framing(aspect, tight = 1, fov = 32, elev = 0.3) {
     const top = this.top, bottom = this.bottom;
     const fit = Math.min(Math.max(1, 1 / Math.min(aspect, 1)), 1.5);
-    return { mid: (top + bottom) / 2, dist: ((top - bottom) * 2.15 + 0.8) * fit * tight };
+    // dar kadrda en, yuxarıdan baxışda dərinlik də sığmalıdır; kənarda ~8% boşluq qalır
+    const r = this.radius, tan = Math.tan((fov * Math.PI) / 360) * 0.92;
+    const wide = r / Math.sin(Math.atan(tan * aspect));
+    const high = (r * Math.abs(Math.sin(elev)) + ((top - bottom) / 2) * Math.cos(elev)) / tan + r * Math.cos(elev);
+    return { mid: (top + bottom) / 2, dist: Math.max(((top - bottom) * 2.15 + 0.8) * fit * tight, wide, high) };
   }
 }
 
@@ -1340,7 +1356,7 @@ function makeScene(renderer, shadowSize = 2048, keyPos = [2.5, 6, 3.5]) {
 // STAGE: interaktiv (fırladılan) 3D səhnə
 // =====================================================================
 class Stage {
-  constructor(container, { ao = false, zoom = true, interactive = true, autoRotateSpeed = 1.2, maxItems = mobile ? 110 : 170, tight = 1, keyPos, sparkles = 50 } = {}) {
+  constructor(container, { ao = false, zoom = true, interactive = true, autoRotateSpeed = 1.2, maxItems = MAX_ITEMS, tight = 1, keyPos, sparkles = 50 } = {}) {
     this.container = container;
     this.tight = tight;
     const renderer = (this.renderer = makeRenderer());
@@ -1465,7 +1481,8 @@ class Stage {
     shimmer(time);
     if (this.wantPick) { this.wantPick = false; this.setHover(this.pick()?.e || null); }
     const k = 1 - Math.pow(0.0015, dt);
-    const { mid, dist: want } = bouquet.framing(camera.aspect, this.tight);
+    const elev = Math.asin(THREE.MathUtils.clamp((camera.position.y - controls.target.y) / (camera.position.distanceTo(controls.target) || 1), -1, 1));
+    const { mid, dist: want } = bouquet.framing(camera.aspect, this.tight, camera.fov, elev);
     controls.target.lerp(this._goal.set(0, mid, 0), k);
     const dist = camera.position.distanceTo(controls.target);
     if (Math.abs(dist - want) > 0.01 && !this.userZoomed) {
@@ -1505,7 +1522,7 @@ class Gallery {
     canvas.className = 'p3d-canvas';
     el.prepend(canvas);
     const scene = makeScene(this.renderer, 1024, OVERHEAD);
-    const b = new Bouquet({ maxItems: mobile ? 70 : 120 });
+    const b = new Bouquet();
     b.update(detail);
     scene.add(b.root);
     const it = { el, canvas, ctx: canvas.getContext('2d'), scene, b, camera: new THREE.PerspectiveCamera(30, 1, 0.1, 100), angle: hash(el.dataset.p3d || '') * 6.28, speed: 0.22, visible: false, elev: detail.pattern && detail.pattern.type !== 'mix' ? 0.75 : 0.3 };
@@ -1548,8 +1565,8 @@ class Gallery {
       const cam = it.camera;
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
-      const { mid, dist } = it.b.framing(cam.aspect, 0.98);
       const el = it.elev || 0.3;
+      const { mid, dist } = it.b.framing(cam.aspect, 0.98, cam.fov, el);
       cam.position.set(Math.sin(it.angle) * dist * Math.cos(el), mid + dist * Math.sin(el), Math.cos(it.angle) * dist * Math.cos(el));
       cam.lookAt(0, mid, 0);
       this.renderer.render(it.scene, cam);
@@ -1697,7 +1714,12 @@ function boot() {
     box.classList.add('is-3d');
     builder = new Stage(stageEl, { ao: !mobile });
     const $empty = document.querySelector('#stageEmpty');
-    const apply = (d) => { builder.update(d); $empty.hidden = builder.bouquet.count > 0; };
+    // ardıcıl +/- klikləri bir kadra yığılır: yalnız sonuncu tərkib hesablanır
+    let next = null;
+    const apply = (d) => {
+      if (!next) requestAnimationFrame(() => { const last = next; next = null; builder.update(last); $empty.hidden = builder.bouquet.count > 0; });
+      next = d;
+    };
     window.addEventListener('bouquet:change', (e) => apply(e.detail));
     if (window.__fdBouquet) apply(window.__fdBouquet);
     const expandBtn = document.querySelector('#expand3d');
@@ -1801,3 +1823,6 @@ function boot() {
   };
   window.dispatchEvent(new Event('fd3d:ready'));
 }
+
+// avtomatik testlər üçün (tests/)
+export { getKit, Bouquet, productDetail };

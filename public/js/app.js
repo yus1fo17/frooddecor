@@ -11,7 +11,7 @@
   // Ağıllı düzülüş seçimi
   const arr = { pattern: 'auto', text: 'A', accent: 'auto', decor: null }; // decor: null = avtomatik
   let cart = JSON.parse(localStorage.getItem('fd_cart') || '[]');
-  let STATIC = false; // server yoxdursa (GitHub Pages) sifariş WhatsApp ilə göndərilir
+  let STATIC = false; // API yoxdursa (GitHub Pages, 404) sifariş WhatsApp ilə göndərilir
 
   const money = (n) => `${round2(n).toFixed(2).replace(/\.00$/, '')} ${S.currency || '₼'}`;
   const grams = (g) => (g >= 1000 ? `${round2(g / 1000)} kq` : `${g} q`);
@@ -32,18 +32,55 @@
   }
 
   // ---------- Yükləmə ----------
+  // Vaxt aşımlı sorğu. Cavab JSON deyilsə, data = null olur
+  async function request(url, options = {}, ms = 8000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const res = await fetch(url, { ...options, signal: ctrl.signal });
+      const data = await res.json().catch(() => null);
+      return { status: res.status, ok: res.ok, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const isCatalog = (d) => !!d?.settings && [d.fruits, d.packages, d.products].every(Array.isArray);
+  async function loadData() {
+    let r = await request('api/public');
+    // Statik rejim yalnız API həqiqətən olmayanda (404). 5xx və şəbəkə xətası müvəqqətidir
+    const isStatic = r.status === 404;
+    if (isStatic) r = await request('data.json');
+    if (!r.ok || !isCatalog(r.data)) throw new Error('load');
+    STATIC = isStatic;
+    return r.data;
+  }
+  // Məlumat gəlməyibsə, yadda saxlanmış səbət "boş" görünməsin
+  function renderCartPending() {
+    const count = cart.reduce((s, i) => s + i.qty, 0);
+    $('#cartCount').textContent = count;
+    $('#cartItems').innerHTML = `<div class="empty-cart"><div>🧺</div>${count ? `Səbətinizdə ${count} məhsul yadda saxlanılıb. Məlumat yüklənəndə görünəcək.` : 'Səbətiniz boşdur'}</div>`;
+    $('#checkoutBtn').disabled = true;
+  }
+
   async function init() {
     $('#year').textContent = new Date().getFullYear();
-    try {
-      // Serverlə: /api/public. GitHub Pages (statik) rejimində: data.json
-      let data;
-      try { const r = await fetch('api/public'); if (!r.ok) throw 0; data = await r.json(); }
-      catch { data = await fetch('data.json').then((r) => r.json()); STATIC = true; }
-      ({ settings: S, fruits, packages, products } = data);
-    } catch {
-      toast('Məlumat yüklənmədi. Səhifəni yeniləyin.');
-      return;
+    $('#loadError').hidden = true;
+    $('#products').innerHTML = '<p class="muted" role="status">Yüklənir…</p>';
+    renderCartPending();
+    let data;
+    for (let attempt = 1; !data; attempt++) {
+      try {
+        data = await loadData();
+      } catch {
+        if (attempt === 3) { // ilk cəhd + 2 avtomatik təkrar
+          $('#products').innerHTML = '';
+          $('#loadError').hidden = false;
+          return;
+        }
+        await new Promise((done) => setTimeout(done, attempt * 1000));
+      }
     }
+    ({ settings: S, fruits, packages, products } = data);
     packageId = packages[0]?.id || null;
     applySettings();
     renderProducts();
@@ -53,6 +90,7 @@
     cleanCart();
     renderCart();
   }
+  $('#retryLoad').addEventListener('click', init);
 
   function applySettings() {
     document.querySelectorAll('[data-bind]').forEach((el) => { if (S[el.dataset.bind]) el.textContent = S[el.dataset.bind]; });
@@ -429,53 +467,123 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
 
   // ---------- Sifariş ----------
+  let sending = false;
+  let failedCart = ''; // uğursuz göndərişdəki səbət: dəyişməyibsə, xəbərdarlıq qalır
+  let unsure = false; // server sifarişi almış ola bilər
+
+  function orderMessage(customer, intro) {
+    const summary = cart.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty} — ${money(inf.unit * i.qty)}${i.type === 'custom' ? `\n   ${inf.sub}` : ''}`; }).join('\n');
+    const t = cartTotals();
+    return `${intro}\n${summary}\nÇatdırılma: ${money(t.delivery)}\nYekun: ${money(t.total)}\n\nAd: ${customer.name}\nTel: ${customer.phone}${customer.address ? `\nÜnvan: ${customer.address}` : ''}${customer.date ? `\nTarix: ${customer.date.replace('T', ' ')}` : ''}${customer.note ? `\nQeyd: ${customer.note}` : ''}`;
+  }
+  const waUrl = (msg) => `https://wa.me/${S.whatsapp}?text=${encodeURIComponent(msg)}`;
+
+  function clearOrderError() {
+    failedCart = '';
+    unsure = false;
+    $('#formError').textContent = '';
+    $('#fallbackWa').hidden = true;
+    $('#submitOrder').textContent = 'Sifariş ver';
+  }
+  function fallbackUrl() {
+    const customer = Object.fromEntries(new FormData($('#checkoutForm')));
+    return waUrl(orderMessage(customer, unsure
+      ? 'Salam! Saytdan sifariş göndərdim, amma təsdiq gəlmədi. Zəhmət olmasa, təkrar yazılmadığını yoxlayın:'
+      : 'Salam! Saytdan sifariş göndərmək alınmadı, buradan yazıram:'));
+  }
+  function showOrderError(text, maybeSent) {
+    failedCart = JSON.stringify(cart);
+    unsure = unsure || maybeSent;
+    $('#formError').textContent = text;
+    $('#fallbackWa').href = fallbackUrl();
+    $('#fallbackWa').hidden = false;
+  }
+  // Forma sonradan dəyişibsə, mesaj yenilənsin
+  $('#fallbackWa').addEventListener('click', (e) => { e.currentTarget.href = fallbackUrl(); });
+
+  function showSuccess({ icon, title, number, note, url, waLabel, manual }) {
+    $('#sIcon').textContent = icon;
+    $('#sTitle').textContent = title;
+    $('#sNumberLine').hidden = !number;
+    $('#sNumber').textContent = number || '';
+    $('#sNote').textContent = note;
+    $('#sWhatsapp').href = url;
+    $('#sWhatsapp').textContent = waLabel;
+    $('#sSent').hidden = !manual;
+    closeAll();
+    $('#successModal').classList.add('open');
+  }
+  // Yalnız göndərilən məhsullar silinir: gözləmə zamanı əlavə olunanlar qalır
+  function finishOrder(sent = cart) {
+    const sentQty = new Map(sent.map((i) => [i.key, i.qty]));
+    cart = cart.map((i) => ({ ...i, qty: i.qty - (sentQty.get(i.key) || 0) })).filter((i) => i.qty > 0);
+    saveCart();
+    $('#checkoutForm').reset();
+    clearOrderError();
+  }
+  // Statik rejim: səbət yalnız müştəri təsdiqləyəndə boşalır
+  $('#sSent').addEventListener('click', () => { finishOrder(); closeAll(); toast('Səbət boşaldıldı ✓'); });
+
+  // İkiqat klikin ikinci kliki yeni açılan pəncərəyə (fon, düymələr) düşür: onu udur
+  $('#successModal').addEventListener('click', (e) => { if (e.detail > 1) { e.preventDefault(); e.stopPropagation(); } }, true);
+
   $('#checkoutBtn').addEventListener('click', () => {
     if (!cart.length) return;
     closeAll();
-    $('#formError').textContent = '';
+    if (!sending && JSON.stringify(cart) !== failedCart) clearOrderError();
     $('#checkoutModal').classList.add('open');
   });
   $('#checkoutForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (sending) return;
     const btn = $('#submitOrder');
     const customer = Object.fromEntries(new FormData(e.target));
+    if (STATIC) {
+      // Statik sayt: sifarişi müştəri özü WhatsApp mesajı kimi göndərir
+      const url = waUrl(orderMessage(customer, 'Salam! Saytdan sifariş:'));
+      window.open(url, '_blank', 'noopener');
+      showSuccess({ icon: '📩', title: 'Sifariş hələ göndərilməyib', note: 'WhatsApp-da hazır mesajı göndərin. Göndərməsəniz, sifariş bizə çatmayacaq. WhatsApp açılmayıbsa, aşağıdakı düyməyə basın.', url, waLabel: '💬 WhatsApp-da mesajı göndər', manual: true });
+      return;
+    }
+    if (!navigator.onLine) {
+      showOrderError('İnternet bağlantısı yoxdur, sifariş göndərilmədi. Səbətiniz və məlumatlarınız yerindədir.', false);
+      btn.textContent = 'Yenidən cəhd edin';
+      return;
+    }
+    sending = true;
     btn.disabled = true;
     btn.textContent = 'Göndərilir…';
+    $('#formError').textContent = '';
+    $('#fallbackWa').hidden = true;
+    const sent = cart.map((i) => ({ ...i }));
+    const sentTotal = cartTotals().total;
+    let r = null;
     try {
-      if (STATIC) {
-        // Statik sayt: sifariş birbaşa WhatsApp mesajı kimi göndərilir
-        const summary = cart.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty} — ${money(inf.unit * i.qty)}${i.type === 'custom' ? `\n   ${inf.sub}` : ''}`; }).join('\n');
-        const t = cartTotals();
-        const msg = `Salam! Saytdan sifariş:\n${summary}\nÇatdırılma: ${money(Number(S.deliveryFee || 0))}\nYekun: ${money(t.total)}\n\nAd: ${customer.name}\nTel: ${customer.phone}${customer.address ? `\nÜnvan: ${customer.address}` : ''}${customer.date ? `\nTarix: ${customer.date.replace('T', ' ')}` : ''}${customer.note ? `\nQeyd: ${customer.note}` : ''}`;
-        const url = `https://wa.me/${S.whatsapp}?text=${encodeURIComponent(msg)}`;
-        window.open(url, '_blank', 'noopener');
-        $('#sNumber').textContent = 'WhatsApp';
-        $('#sWhatsapp').href = url;
-        cart = []; saveCart(); e.target.reset(); closeAll();
-        $('#successModal').classList.add('open');
-        return;
-      }
-      const res = await fetch('api/orders', {
+      r = await request('api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, items: cart }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Xəta baş verdi');
-      const summary = cart.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty}${i.type === 'custom' ? ` (${inf.sub})` : ''}`; }).join('\n');
-      const msg = `Salam! Sifariş #${data.number}\n${summary}\nYekun: ${money(data.total)}\nAd: ${customer.name}\nTel: ${customer.phone}`;
-      $('#sNumber').textContent = `#${data.number}`;
-      $('#sWhatsapp').href = `https://wa.me/${S.whatsapp}?text=${encodeURIComponent(msg)}`;
-      cart = [];
-      saveCart();
-      e.target.reset();
-      closeAll();
-      $('#successModal').classList.add('open');
-    } catch (err) {
-      $('#formError').textContent = err.message;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Sifariş ver';
+        body: JSON.stringify({ customer, items: sent }),
+      }, 15000);
+    } catch { /* şəbəkə xətası və ya vaxt aşımı */ }
+    sending = false;
+    btn.disabled = false;
+
+    if (r?.ok && Number.isFinite(r.data?.number)) {
+      const summary = sent.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty}${i.type === 'custom' ? ` (${inf.sub})` : ''}`; }).join('\n');
+      const msg = `Salam! Sifariş #${r.data.number}\n${summary}\nYekun: ${money(Number(r.data.total) || sentTotal)}\nAd: ${customer.name}\nTel: ${customer.phone}`;
+      finishOrder(sent);
+      showSuccess({ icon: '🎉', title: 'Sifarişiniz qəbul edildi!', number: `#${r.data.number}`, note: 'Tezliklə sizinlə əlaqə saxlayacağıq.', url: waUrl(msg), waLabel: '💬 WhatsApp-da təsdiqlə', manual: false });
+      return;
+    }
+    btn.textContent = 'Yenidən cəhd edin';
+    // Müştəri gözləyərkən formanı bağlayıbsa, xəta görünməz qalmasın
+    closeAll();
+    $('#checkoutModal').classList.add('open');
+    if (r && r.status >= 400 && r.status < 500) {
+      // Server sifarişi dəqiq rədd edib
+      showOrderError(`Sifariş qəbul edilmədi${r.data?.error ? `: ${r.data.error}` : ''}. Səbətiniz və məlumatlarınız yerindədir.`, false);
+    } else {
+      showOrderError('Serverdən təsdiq gəlmədi: sifariş çatmış da ola bilər, çatmamış da. Təkrar göndərsəniz, iki dəfə yazıla bilər. Əvvəlcə WhatsApp ilə dəqiqləşdirməyiniz məsləhətdir. Səbətiniz yerindədir.', true);
     }
   });
 

@@ -24,6 +24,11 @@
     </div>
   </header>
 
+  <div class="load-error" id="loadError" role="alert" hidden>
+    <p>Məlumat yüklənmədi. Server cavab vermir və ya internet bağlantısı yoxdur. Səbətiniz itməyib.</p>
+    <button type="button" class="btn btn-primary" id="retryLoad">Yenidən cəhd edin</button>
+  </div>
+
   <section class="hero">
     <div class="container hero-inner">
       <div class="hero-text">
@@ -195,19 +200,21 @@
       <label>Çatdırılma tarixi və saatı<input name="date" type="datetime-local"></label>
       <label>Qeyd<textarea name="note" rows="3" maxlength="1000" placeholder="Məs: açıqcada yazılacaq mətn"></textarea></label>
       <div class="form-total">Yekun: <b id="fTotal">0</b></div>
-      <p class="form-error" id="formError"></p>
+      <p class="form-error" id="formError" role="alert"></p>
       <button class="btn btn-primary btn-block" type="submit" id="submitOrder">Sifariş ver</button>
+      <a class="btn btn-whatsapp btn-block" id="fallbackWa" target="_blank" rel="noopener" hidden>💬 WhatsApp ilə yazın</a>
     </form>
   </div>
 
   <!-- Uğurlu sifariş -->
   <div class="modal" id="successModal" role="dialog" aria-modal="true">
     <div class="modal-card center">
-      <div class="success-icon">🎉</div>
-      <h3>Sifarişiniz qəbul edildi!</h3>
-      <p>Sifariş nömrəsi: <b id="sNumber"></b></p>
-      <p class="muted">Tezliklə sizinlə əlaqə saxlayacağıq.</p>
+      <div class="success-icon" id="sIcon">🎉</div>
+      <h3 id="sTitle">Sifarişiniz qəbul edildi!</h3>
+      <p id="sNumberLine">Sifariş nömrəsi: <b id="sNumber"></b></p>
+      <p class="muted" id="sNote">Tezliklə sizinlə əlaqə saxlayacağıq.</p>
       <a class="btn btn-whatsapp btn-block" id="sWhatsapp" target="_blank" rel="noopener">💬 WhatsApp-da təsdiqlə</a>
+      <button type="button" class="btn btn-ghost btn-block" id="sSent" hidden>Mesajı göndərdim, səbəti boşalt</button>
       <button class="btn btn-ghost btn-block" data-close>Bağla</button>
     </div>
   </div>
