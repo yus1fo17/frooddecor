@@ -10,7 +10,8 @@
   let packageId = null;
   // Ağıllı düzülüş seçimi
   const arr = { pattern: 'auto', text: 'A', accent: 'auto', decor: null }; // decor: null = avtomatik
-  let cart = JSON.parse(localStorage.getItem('fd_cart') || '[]');
+  let cart = [];
+  try { cart = JSON.parse(localStorage.getItem('fd_cart') || '[]'); } catch { /* yaddaş bağlıdır və ya pozulub */ }
   let STATIC = false; // API yoxdursa (GitHub Pages, 404) sifariş WhatsApp ilə göndərilir
 
   const money = (n) => `${round2(n).toFixed(2).replace(/\.00$/, '')} ${S.currency || '₼'}`;
@@ -410,7 +411,7 @@
   }
   function cleanCart() { cart = cart.filter((i) => itemInfo(i)); saveCart(false); }
   function saveCart(rerender = true) {
-    localStorage.setItem('fd_cart', JSON.stringify(cart));
+    try { localStorage.setItem('fd_cart', JSON.stringify(cart)); } catch { /* yazılmasa da, səbət səhifədə qalır */ }
     if (rerender) renderCart();
   }
   function cartTotals() {
@@ -470,6 +471,33 @@
   let sending = false;
   let failedCart = ''; // uğursuz göndərişdəki səbət: dəyişməyibsə, xəbərdarlıq qalır
   let unsure = false; // server sifarişi almış ola bilər
+
+  // Eyni səbət və məlumatla təkrar cəhd (səhifə yenilənsə də) eyni açarı göndərir, server ikinci sifariş yaratmır.
+  // Yaddaşda müştəri məlumatı yox, yalnız onun izi saxlanılır
+  const ORDER_KEY = 'fd_order_key';
+  const ORDER_KEY_MS = 24 * 60 * 60 * 1000; // sonrakı günün eyni sifarişi yeni sayılır
+  let pageKey = null; // yaddaş yazılmasa, açar səhifə açıq qaldıqca burada qalır
+  let spentKey = ''; // yaddaşdan silinə bilməsə də, bir daha işlədilmir
+  function forgetOrderKey() {
+    spentKey = pageKey?.key || '';
+    pageKey = null;
+    try { localStorage.removeItem(ORDER_KEY); } catch { /* yaddaş bağlıdır */ }
+  }
+  function orderKey(customer, items) {
+    const text = JSON.stringify([customer, items.map(({ key, ...item }) => item)]);
+    let h1 = 2166136261, h2 = 5381;
+    for (let i = 0; i < text.length; i++) { h1 = Math.imul(h1 ^ text.charCodeAt(i), 16777619); h2 = Math.imul(h2, 33) ^ text.charCodeAt(i); }
+    const mark = `${h1 >>> 0}.${h2 >>> 0}.${text.length}`;
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch { /* bağlıdır və ya pozulub */ }
+    if (pageKey?.mark === mark) last = pageKey;
+    if (last?.mark === mark && last.key !== spentKey && Date.now() - last.at < ORDER_KEY_MS) { pageKey = last; return last.key; }
+    // randomUUID yalnız https-də var, getRandomValues hər yerdə
+    const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    pageKey = { key, mark, at: Date.now() };
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(pageKey)); } catch { /* sifariş yenə göndərilir */ }
+    return key;
+  }
 
   function orderMessage(customer, intro) {
     const summary = cart.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty} — ${money(inf.unit * i.qty)}${i.type === 'custom' ? `\n   ${inf.sub}` : ''}`; }).join('\n');
@@ -557,18 +585,20 @@
     $('#fallbackWa').hidden = true;
     const sent = cart.map((i) => ({ ...i }));
     const sentTotal = cartTotals().total;
+    const idempotencyKey = orderKey(customer, sent);
     let r = null;
     try {
       r = await request('api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, items: sent }),
+        body: JSON.stringify({ customer, items: sent, idempotencyKey }),
       }, 15000);
     } catch { /* şəbəkə xətası və ya vaxt aşımı */ }
     sending = false;
     btn.disabled = false;
 
     if (r?.ok && Number.isFinite(r.data?.number)) {
+      forgetOrderKey();
       const summary = sent.map((i) => { const inf = itemInfo(i); return `• ${inf.title} x${i.qty}${i.type === 'custom' ? ` (${inf.sub})` : ''}`; }).join('\n');
       const msg = `Salam! Sifariş #${r.data.number}\n${summary}\nYekun: ${money(Number(r.data.total) || sentTotal)}\nAd: ${customer.name}\nTel: ${customer.phone}`;
       finishOrder(sent);
@@ -579,11 +609,12 @@
     // Müştəri gözləyərkən formanı bağlayıbsa, xəta görünməz qalmasın
     closeAll();
     $('#checkoutModal').classList.add('open');
+    if (r?.status === 409) forgetOrderKey();
     if (r && r.status >= 400 && r.status < 500) {
       // Server sifarişi dəqiq rədd edib
       showOrderError(`Sifariş qəbul edilmədi${r.data?.error ? `: ${r.data.error}` : ''}. Səbətiniz və məlumatlarınız yerindədir.`, false);
     } else {
-      showOrderError('Serverdən təsdiq gəlmədi: sifariş çatmış da ola bilər, çatmamış da. Təkrar göndərsəniz, iki dəfə yazıla bilər. Əvvəlcə WhatsApp ilə dəqiqləşdirməyiniz məsləhətdir. Səbətiniz yerindədir.', true);
+      showOrderError('Serverdən təsdiq gəlmədi: sifariş çatmış da ola bilər, çatmamış da. Məlumatı dəyişmədən təkrar göndərmək təhlükəsizdir, dəyişsəniz, ikinci sifariş yarana bilər. Səbətiniz yerindədir.', true);
     }
   });
 

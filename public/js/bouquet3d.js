@@ -642,6 +642,19 @@ function makeKit() {
     g.computeVertexNormals();
     return g;
   })();
+  // seyrək iri meyvəli kağız buketdə günbəzin yanlarını örtən büzməli nazik kağız (üst-üstə düşən radius dəyişmir)
+  G.tissue = (() => {
+    const g = G.dome.clone();
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const a = Math.atan2(z, x);
+      const k = 1 + (0.07 * Math.sin(a * 11) + 0.04 * Math.sin(a * 19 + y * 9)) * (1 - y * y);
+      p.setXYZ(i, x * k, y, z * k);
+    }
+    g.computeVertexNormals();
+    return g;
+  })();
   function makeLeaves() {
     const leaves = new THREE.Group();
     const lr = mulberry32(5);
@@ -786,6 +799,7 @@ function makeKit() {
       const b = bow(W.redSatin, 0.12, 0.03, 0.12, true); b.position.set(0, -1.3, 0.36);
       w.add(outer, inner, ribbon, b);
       w.userData.bottom = -1.85;
+      w.userData.tissue = inM;
     }
     return w;
   }
@@ -1008,8 +1022,11 @@ class Bouquet {
     }
     const { plan, bed, size } = cached;
     this.bed = bed;
-    this.base.geometry = bed ? K.G.bed : K.G.dome;
-    this.base.material = bed ? K.M.lettuce : K.M.baseDark;
+    // kağız buketdə hər meyvə günbəzə nisbətən çox iridirsə (məs. 4–6 nar), yanlar açıq qalır:
+    // tünd altlıq əvəzinə qabın öz içlik kağızı büzülür
+    const exposed = this.wrapped && nd > 0 && domeAll.every((it) => packWidth(it.shape) > 0.7 * plan.R);
+    this.base.geometry = bed ? K.G.bed : exposed ? K.G.tissue : K.G.dome;
+    this.base.material = bed ? K.M.lettuce : exposed ? this.wrapper.userData.tissue : K.M.baseDark;
     this.targetR = size;
     // kiçik buketdə meyvə qaba nisbətən iridir: kağızı deşməsin deyə günbəz qaldırılır
     if (!nr) shell.yc = Math.max(0.04, 0.11 / plan.R - 0.12);
@@ -1554,7 +1571,7 @@ class Gallery {
     shimmer(time);
     for (const it of this.items) {
       if (!it.visible) continue;
-      const cw = it.el.clientWidth, ch = it.el.clientHeight;
+      const cw = it.canvas.clientWidth, ch = it.canvas.clientHeight;
       if (!cw || !ch) continue;
       const w = Math.round(cw * DPR), h = Math.round(ch * DPR);
       if (it.canvas.width !== w || it.canvas.height !== h) { it.canvas.width = w; it.canvas.height = h; }

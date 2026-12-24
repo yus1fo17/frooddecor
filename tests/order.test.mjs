@@ -10,7 +10,7 @@ const data = { settings: { whatsapp: '000', deliveryFee: 5 }, fruits: [], packag
 const reply = (status, body) => ({ status, ok: status < 300, json: async () => { if (typeof body === 'string') throw new SyntaxError('html'); return body; } });
 const wait = () => new Promise((r) => setTimeout(r, 80));
 
-async function start({ get = () => reply(200, data), post, online = true } = {}) {
+async function start({ get = () => reply(200, data), post, online = true, store = new Map(), name = 'Test', broken = [] } = {}) {
   const els = new Map(), calls = [], opened = [];
   const el = () => {
     const on = {};
@@ -21,11 +21,13 @@ async function start({ get = () => reply(200, data), post, online = true } = {})
     };
   };
   const $ = (s) => els.get(s) || els.set(s, el()).get(s);
-  const store = new Map([['fd_cart', JSON.stringify([{ key: 'k', type: 'product', productId: 'p1', qty: 2 }])]]);
+  if (!store.has('fd_cart')) store.set('fd_cart', JSON.stringify([{ key: 'k', type: 'product', productId: 'p1', qty: 2 }]));
   vm.runInNewContext(code, {
     document: { querySelector: $, querySelectorAll: () => [], addEventListener() {} },
     window: { addEventListener() {}, dispatchEvent() {}, open: (u) => { opened.push(u); return null; } },
-    localStorage: { getItem: (k) => store.get(k), setItem: (k, v) => store.set(k, v) },
+    // broken: xəta atan yaddaş əməliyyatları (kvota, bağlı yaddaş)
+    localStorage: Object.fromEntries(Object.entries({ getItem: (k) => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) })
+      .map(([op, f]) => [op, (...a) => { if (broken.includes(op)) throw new Error('QuotaExceededError'); return f(...a); }])),
     navigator: { onLine: online },
     crypto,
     fetch: async (url, opt) => {
@@ -35,12 +37,13 @@ async function start({ get = () => reply(200, data), post, online = true } = {})
     },
     setTimeout: (f, ms) => setTimeout(f, ms / 1000), clearTimeout, AbortController,
     CustomEvent: class {}, IntersectionObserver: class { observe() {} },
-    FormData: class { *[Symbol.iterator]() { yield ['name', 'Test']; yield ['phone', '000']; } },
+    FormData: class { *[Symbol.iterator]() { yield ['name', name]; yield ['phone', '000']; } },
   });
   await wait();
   const submit = () => $('#checkoutForm').on.submit({ preventDefault() {}, target: $('#checkoutForm') });
   const cart = () => JSON.parse(store.get('fd_cart'));
-  return { $, calls, opened, submit, cart };
+  const add = (id) => $('#products').on.click({ target: { closest: (s) => (s === '[data-add-product]' ? { dataset: { addProduct: id } } : null) } });
+  return { $, calls, opened, submit, cart, add, store };
 }
 
 test('api/public 404: statik rejim', async () => {
@@ -75,9 +78,9 @@ test('uğur yalnız server nömrə qaytaranda', async () => {
 });
 
 for (const [name, post, text] of [
-  ['500', () => reply(500, '<html>'), /iki dəfə/],
-  ['nömrəsiz 200', () => reply(200, {}), /iki dəfə/],
-  ['cavab itib', () => { throw new TypeError('Failed to fetch'); }, /iki dəfə/],
+  ['500', () => reply(500, '<html>'), /dəyişmədən təkrar göndərmək təhlükəsizdir/],
+  ['nömrəsiz 200', () => reply(200, {}), /dəyişmədən təkrar göndərmək təhlükəsizdir/],
+  ['cavab itib', () => { throw new TypeError('Failed to fetch'); }, /dəyişmədən təkrar göndərmək təhlükəsizdir/],
   ['400', () => reply(400, { error: 'Səbət boşdur' }), /qəbul edilmədi: Səbət boşdur/],
 ]) {
   test(`POST ${name}: səbət və forma qalır, WhatsApp ehtiyatı`, async () => {
@@ -144,4 +147,80 @@ test('göndəriş zamanı forma bağlanıbsa, xəta ilə yenidən açılır', as
   done(reply(500, '<html>'));
   await sending;
   assert.ok(t.$('#checkoutModal').classList.list.has('open'));
+});
+
+// server cavabı "status"-a görə; göndərilən açarlar yığılır
+const posting = (keys, status) => (opt) => { keys.push(JSON.parse(opt.body).idempotencyKey); return status === 201 ? reply(201, { number: 1001, total: 25 }) : reply(status, status === 409 ? { error: 'açar' } : '<html>'); };
+
+test('təkrar cəhd (səhifə yenilənsə də) eyni açarı göndərir', async () => {
+  const keys = [];
+  const t = await start({ post: posting(keys, 500) });
+  await t.submit();
+  await t.submit();
+  const reloaded = await start({ post: posting(keys, 500), store: t.store });
+  await reloaded.submit();
+  assert.equal(keys.length, 3);
+  assert.match(keys[0], /^[0-9a-f]{32}$/);
+  assert.equal(new Set(keys).size, 1);
+  assert.doesNotMatch(t.store.get('fd_order_key'), /Test|000/, 'yaddaşda müştəri məlumatı yoxdur');
+});
+
+test('məlumat və ya səbət dəyişəndə açar dəyişir', async () => {
+  const keys = [];
+  const t = await start({ post: posting(keys, 500) });
+  await t.submit();
+  await (await start({ post: posting(keys, 500), store: t.store, name: 'Başqa' })).submit();
+  t.store.set('fd_cart', JSON.stringify([{ key: 'z', type: 'product', productId: 'p2', qty: 1 }]));
+  await (await start({ post: posting(keys, 500), store: t.store, name: 'Başqa' })).submit();
+  assert.equal(new Set(keys).size, 3);
+});
+
+test('uğurdan, 409-dan və bir gündən sonra yeni açar', async () => {
+  for (const status of [201, 409]) {
+    const keys = [], store = new Map();
+    await (await start({ post: posting(keys, status), store })).submit();
+    store.delete('fd_cart');
+    await (await start({ post: posting(keys, 500), store })).submit();
+    assert.notEqual(keys[0], keys[1], String(status));
+  }
+  const keys = [], store = new Map();
+  await (await start({ post: posting(keys, 500), store })).submit();
+  const saved = JSON.parse(store.get('fd_order_key'));
+  store.set('fd_order_key', JSON.stringify({ ...saved, at: saved.at - 25 * 60 * 60 * 1000 }));
+  await (await start({ post: posting(keys, 500), store })).submit();
+  assert.notEqual(keys[0], keys[1]);
+});
+
+for (const broken of [['setItem'], ['getItem'], ['removeItem'], ['getItem', 'setItem', 'removeItem']]) {
+  test(`yaddaş xətası (${broken}): sifariş göndərilir, təkrarda eyni açar, uğurdan sonra yeni`, async () => {
+    const keys = [];
+    let status = 500;
+    const t = await start({ broken, post: (opt) => posting(keys, status)(opt) });
+    // yaddaş oxunmursa, səbət boş başlayır
+    if (broken.includes('getItem')) t.add('p1');
+    await t.submit();
+    assert.equal(t.$('#submitOrder').disabled, false);
+    await t.submit();
+    status = 201;
+    await t.submit();
+    assert.equal(t.$('#sNumber').textContent, '#1001');
+    t.add('p1');
+    if (!broken.includes('getItem')) t.add('p1'); // əvvəlki ilə eyni məzmun: 2 ədəd
+    await t.submit();
+    assert.equal(keys.length, 4);
+    assert.match(keys[0], /^[0-9a-f]{32}$/);
+    assert.equal(new Set(keys.slice(0, 3)).size, 1);
+    assert.notEqual(keys[3], keys[0]);
+  });
+}
+
+test('yaddaş yazılmırsa, dəyişən məzmun yeni açar alır', async () => {
+  const keys = [];
+  const t = await start({ broken: ['setItem'], post: posting(keys, 500) });
+  await t.submit();
+  t.add('p2');
+  await t.submit();
+  await t.submit();
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(keys[1], keys[2]);
 });

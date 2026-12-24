@@ -9,10 +9,13 @@ npm start
 ```
 
 - Sayt: http://localhost:3000
-- Admin panel: http://localhost:3000/admin — ilkin şifrə **admin123** (Parametrlər bölməsində dərhal dəyişin)
+- Admin panel: http://localhost:3000/admin — lokal işə salmada ilkin şifrə **admin123** (Parametrlər bölməsində dərhal dəyişin)
 
 Başqa port və ya şifrə ilə: `PORT=8080 ADMIN_PASSWORD=gizli123 npm start`
 (`ADMIN_PASSWORD` yalnız ilk işə salınmada, verilənlər bazası yaranarkən istifadə olunur.)
+
+Serverdə (`NODE_ENV=production`, Docker-də belədir) yeni baza yaranarkən `ADMIN_PASSWORD` mütləqdir və `admin123` ola bilməz, əks halda server başlamır:
+`ADMIN_PASSWORD=... docker compose up -d --build`. Bazası artıq olan server əvvəlki kimi başlayır.
 
 ## Qiymət necə hesablanır
 Fərdi buket = Σ (meyvənin qramı ÷ 1000 × 1 kq qiyməti) + qablaşdırma + yığma xidməti.

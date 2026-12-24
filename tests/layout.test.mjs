@@ -210,8 +210,32 @@ test('ürək: vurğu meyvəsi konturdan bir meyvə enindən uzağa düşmür', (
   }
 });
 
-test('ürək, 33 vurğu meyvəsi: biri konturdan 1.1 en uzaqdadır', { todo: 'açıq qüsur: kontur dolanda artıq meyvə kənara düşür' }, () => {
-  assert.ok(heartOffset('wrapPink', 2500, 500) <= 1);
+test('ürək, 33 vurğu meyvəsi: hamısı konturdan bir meyvə eni daxilindədir', () => {
+  // kontur dolanda sonuncu tək meyvə uzaq ox yerinə düşürdü (1.1 en)
+  for (const style of ['wrapPink', 'paper', 'hatbox', 'basket']) {
+    const far = heartOffset(style, 2500, 500);
+    assert.ok(far <= 1, `${style}: ${far.toFixed(2)} en`);
+  }
+  const b = build({ style: 'wrapPink', lines: [line('strawberry', 2500), line('greenPlum', 500)], pattern: { type: 'heart', accent: 'greenPlum' } });
+  assert.equal(b.count, 133);
+  const items = [...b.live].map(([key, e]) => ({ id: key.split(':')[0], pos: e.obj.position }));
+  assert.ok(mirrorError(items, b.R) < 0.01, 'güzgü simmetriyası');
+});
+
+test('seyrək iri meyvəli kağız buket: tünd altlıq görünmür, tərkib və girmə həddi dəyişmir', () => {
+  for (const grams of [1000, 1500]) for (const style of ['paper', 'kraft', 'wrapPink', 'wrapBlack']) {
+    const lines = [line('pomegranate', grams)];
+    const a = window.FDRecipes.arrange(lines, style, {});
+    for (const detail of [{ style, lines }, { style, lines, pattern: a.pattern, center: a.center, decor: a.decor }]) {
+      const b = build(detail);
+      assert.equal(b.count, grams / 250);
+      assert.equal(b.base.geometry, K.G.tissue, `${style} ${grams}`);
+      assert.equal(b.base.material, b.wrapper.userData.tissue);
+    }
+  }
+  // hazır məhsullarda və sıx buketdə altlıq əvvəlki kimidir
+  for (const p of products) assert.notEqual(p.bouquet.base.geometry, K.G.tissue, p.name);
+  assert.equal(build({ style: 'paper', lines: [line('strawberry', 1000)] }).base.material.color.getHex(), 0x223a1c);
 });
 
 test('az meyvə: qab kiçilmir, altlıq yastı yataqdır, meyvə ona söykənir', () => {

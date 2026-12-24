@@ -330,8 +330,21 @@ function planPattern(items, types, opt, freeForm) {
     // tək say üçün bir ox yeri ayrılır
     const single = need % 2 ? ranked.find((x) => x.u.axis) : null;
     if (single) { put(single.u.at[0], t, true); need--; }
-    for (const { u } of ranked) {
+    for (const { u, s } of ranked) {
       if (need < u.at.length || owner[u.at[0]]) continue;
+      // ürək: sonuncu tək meyvə konturdan uzaq ox yerinə düşməsin. Ən zəif tutulmuş ox yeri boşaldılır və
+      // əvəzinə cüt götürülür (say və simmetriya qalır), əgər cüt həmin ox yerindən yaxşıdırsa
+      if (need === 1 && opt.pattern === 'heart') {
+        const weak = ranked.findLast((x) => x.u.axis && owner[x.u.at[0]]);
+        const pair = ranked.find((x) => !x.u.axis && !owner[x.u.at[0]]);
+        if (weak && pair && pair.s > s) {
+          left.get(t.id).unshift(owner[weak.u.at[0]].item);
+          owner[weak.u.at[0]] = null;
+          pair.u.at.forEach((i) => put(i, t, true));
+          need = 0;
+          break;
+        }
+      }
       u.at.forEach((i) => put(i, t, true));
       need -= u.at.length;
     }

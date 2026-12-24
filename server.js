@@ -36,20 +36,43 @@ function seed() {
 }
 
 let db;
+let saved; // diskdəki son vəziyyət: yazma alınmasa, yaddaş buna qaytarılır
 function loadDb() {
   if (!fs.existsSync(DB_FILE)) {
+    // serverdə ilk quraşdırma hamıya məlum şifrə ilə açılmasın
+    const pw = process.env.ADMIN_PASSWORD;
+    if (process.env.NODE_ENV === 'production' && (!pw || pw === 'admin123')) {
+      console.error('Server başladılmadı: verilənlər bazası ilk dəfə yaranır. ADMIN_PASSWORD mühit dəyişənində standart olmayan şifrə verin.');
+      process.exit(1);
+    }
     db = seed();
     saveDb();
   } else {
-    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    saved = fs.readFileSync(DB_FILE, 'utf8');
+    db = JSON.parse(saved);
   }
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DB_FILE);
+  const json = JSON.stringify(db, null, 2);
+  try {
+    fs.writeFileSync(tmp, json);
+    fs.renameSync(tmp, DB_FILE);
+  } catch (e) {
+    if (saved !== undefined) db = JSON.parse(saved);
+    throw e;
+  }
+  saved = json;
 }
 loadDb();
+
+// Müştəri səhvi: mətni cavabda göstərilir. Qalan xətalar 500-dür və təfərrüatı yalnız log-a yazılır
+class ClientError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
 
 // ---------- Qiymət hesablanması (server tərəfdə — saxtalaşdırıla bilməz) ----------
 function priceCustomBouquet(spec) {
@@ -71,8 +94,8 @@ function priceCustomBouquet(spec) {
     fruitsTotal += price;
     grams += clamped;
   }
-  if (!lines.length) throw new Error('Buketdə ən azı bir meyvə olmalıdır');
-  if (grams < db.settings.minBouquetGrams) throw new Error(`Buketin minimum çəkisi ${db.settings.minBouquetGrams} qramdır`);
+  if (!lines.length) throw new ClientError('Buketdə ən azı bir meyvə olmalıdır');
+  if (grams < db.settings.minBouquetGrams) throw new ClientError(`Buketin minimum çəkisi ${db.settings.minBouquetGrams} qramdır`);
   const pkg = db.packages.find((p) => p.id === spec.packageId && p.active) || null;
   const total = round2(fruitsTotal + (pkg ? pkg.price : 0) + Number(db.settings.serviceFee || 0));
   return { lines, grams, fruitsTotal: round2(fruitsTotal), package: pkg ? { id: pkg.id, name: pkg.name, price: pkg.price } : null, serviceFee: db.settings.serviceFee, total };
@@ -90,18 +113,28 @@ function readBody(req) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('Fayl çox böyükdür')); req.destroy(); return; }
+      if (size > MAX_BODY) { reject(new ClientError('Fayl çox böyükdür', 413)); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('Yanlış JSON')); }
+      try {
+        // toString/valueOf açarları mətnə çevirməni sındırır; obyekt olmayan gövdə də qəbul edilmir
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'), (k, v) => {
+          if (k === 'toString' || k === 'valueOf') throw new SyntaxError(k);
+          return v;
+        });
+        if (!body || typeof body !== 'object') throw new SyntaxError('body');
+        resolve(body);
+      } catch { reject(new ClientError('Yanlış JSON')); }
     });
     req.on('error', reject);
   });
 }
 const parseCookies = (req) => Object.fromEntries(
-  (req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))])
+  (req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => {
+    try { return [k, decodeURIComponent(v.join('='))]; } catch { return [k, '']; } // pozuq cookie
+  })
 );
 
 // Admin sessiyaları (yaddaşda)
@@ -167,6 +200,15 @@ const sanitizers = {
 };
 const ORDER_STATUSES = ['yeni', 'təsdiqləndi', 'hazırlanır', 'çatdırılır', 'tamamlandı', 'ləğv edildi'];
 
+// ---------- Təkrar sifarişdən qorunma ----------
+const ORDER_KEY = /^[A-Za-z0-9_-]{16,64}$/;
+// Müştərinin göndərdiyi məzmunun izi. Qiymət və ya çeşid sonradan dəyişsə də, təkrar sorğu eyni sayılır
+function orderHash(customer, items) {
+  const content = items.map((it) => [it?.type, it?.productId, it?.qty, it?.packageId,
+    Array.isArray(it?.fruits) ? it.fruits.map((f) => [f?.fruitId, f?.grams]) : null, it?.arrangement || null]);
+  return crypto.createHash('sha256').update(JSON.stringify([customer, content])).digest('hex');
+}
+
 // ---------- API ----------
 async function handleApi(req, res, url) {
   const p = url.pathname;
@@ -191,9 +233,25 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const c = body.customer || {};
     const customer = { name: str(c.name, 100), phone: str(c.phone, 40), address: str(c.address, 300), date: str(c.date, 40), note: str(c.note, 1000) };
-    if (!customer.name || !customer.phone) throw new Error('Ad və telefon nömrəsi mütləqdir');
+    if (!customer.name || !customer.phone) throw new ClientError('Ad və telefon nömrəsi mütləqdir');
+    const requested = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+    // Açarsız köhnə klientlər əvvəlki kimi işləyir. Buradan saveDb-yə qədər await yoxdur,
+    // ona görə paralel təkrarlar da bir sifariş yaradır
+    const key = body.idempotencyKey ?? null;
+    let requestHash;
+    if (key !== null) {
+      if (typeof key !== 'string' || !ORDER_KEY.test(key)) throw new ClientError('Sifariş açarı yanlışdır');
+      requestHash = orderHash(customer, requested);
+      const existing = db.orders.find((o) => o.idempotencyKey === key);
+      if (existing) {
+        if (existing.requestHash !== requestHash) throw new ClientError('Bu sifariş açarı başqa məzmunlu sifariş üçün işlədilib. Yenidən göndərin.', 409);
+        if (existing.status === 'ləğv edildi') throw new ClientError('Bu məlumatla əvvəlki sifarişiniz ləğv edilib. Yeni sifariş üçün yenidən göndərin', 409);
+        return send(res, 200, { ok: true, number: existing.number, total: existing.total });
+      }
+    }
     const items = [];
-    for (const it of Array.isArray(body.items) ? body.items.slice(0, 50) : []) {
+    for (const it of requested) {
+      if (!it) continue;
       const qty = Math.min(Math.max(1, Math.round(num(it.qty, 1))), 99);
       if (it.type === 'product') {
         const prod = db.products.find((x) => x.id === it.productId && x.active);
@@ -206,7 +264,7 @@ async function handleApi(req, res, url) {
         items.push({ type: 'custom', name: 'Fərdi buket', details: q, arrangement, unitPrice: q.total, qty, total: round2(q.total * qty) });
       }
     }
-    if (!items.length) throw new Error('Səbət boşdur');
+    if (!items.length) throw new ClientError('Səbət boşdur');
     const subtotal = round2(items.reduce((s, i) => s + i.total, 0));
     const deliveryFee = Number(db.settings.deliveryFee || 0);
     const order = {
@@ -216,6 +274,7 @@ async function handleApi(req, res, url) {
       status: 'yeni',
       customer, items, subtotal, deliveryFee,
       total: round2(subtotal + deliveryFee),
+      ...(key !== null && { idempotencyKey: key, requestHash }),
     };
     db.orders.unshift(order);
     saveDb();
@@ -284,11 +343,12 @@ async function handleApi(req, res, url) {
       return send(res, 200, { url: `/uploads/${name}` });
     }
 
+    // Gövdə axtarışdan əvvəl oxunur: gözləmə zamanı db geri qaytarılsa, köhnə obyekt dəyişdirilməsin
     if (col === 'orders' && id) {
+      const b = m === 'PUT' ? await readBody(req) : null;
       const order = db.orders.find((o) => o.id === id);
       if (!order) return send(res, 404, { error: 'Tapılmadı' });
       if (m === 'PUT') {
-        const b = await readBody(req);
         if (ORDER_STATUSES.includes(b.status)) order.status = b.status;
         if (b.adminNote !== undefined) order.adminNote = str(b.adminNote, 1000);
         saveDb();
@@ -301,10 +361,11 @@ async function handleApi(req, res, url) {
       }
     }
 
-    if (sanitizers[col]) {
+    if (Object.hasOwn(sanitizers, col || '')) {
+      const b = m === 'POST' || m === 'PUT' ? await readBody(req) : null;
       const list = db[col];
       if (!id && m === 'POST') {
-        const item = { id: uid(), ...sanitizers[col](await readBody(req)) };
+        const item = { id: uid(), ...sanitizers[col](b) };
         list.push(item);
         saveDb();
         return send(res, 201, item);
@@ -312,7 +373,7 @@ async function handleApi(req, res, url) {
       const idx = list.findIndex((x) => x.id === id);
       if (idx === -1) return send(res, 404, { error: 'Tapılmadı' });
       if (m === 'PUT') {
-        list[idx] = { id, ...sanitizers[col](await readBody(req), list[idx]) };
+        list[idx] = { id, ...sanitizers[col](b, list[idx]) };
         saveDb();
         return send(res, 200, list[idx]);
       }
@@ -334,7 +395,9 @@ const MIME = {
   '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
 function serveStatic(req, res, url) {
-  let rel = decodeURIComponent(url.pathname);
+  let rel;
+  try { rel = decodeURIComponent(url.pathname); } catch { throw new ClientError('Yanlış ünvan'); }
+  if (rel.includes('\0')) throw new ClientError('Yanlış ünvan');
   if (rel === '/admin' || rel === '/admin/') rel = '/admin/index.html';
   if (rel.endsWith('/')) rel += 'index.html';
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
@@ -354,15 +417,18 @@ function serveStatic(req, res, url) {
 }
 
 http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
+    let url;
+    try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { throw new ClientError('Yanlış ünvan'); }
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     serveStatic(req, res, url);
   } catch (e) {
-    send(res, 400, { error: e.message || 'Xəta baş verdi' });
+    if (e instanceof ClientError) return send(res, e.status, { error: e.message });
+    console.error(e);
+    send(res, 500, { error: 'Daxili server xətası' });
   }
 }).listen(PORT, () => {
   console.log(`\n🍓 Frood Decor işləyir:  http://localhost:${PORT}`);
   console.log(`🔐 Admin panel:          http://localhost:${PORT}/admin`);
-  if (!process.env.ADMIN_PASSWORD) console.log('   (ilkin admin şifrəsi: admin123 — paneldə dəyişin)\n');
+  if (!process.env.ADMIN_PASSWORD) console.log('   (ilkin admin şifrəsi README-dədir — paneldə dəyişin)\n');
 });
